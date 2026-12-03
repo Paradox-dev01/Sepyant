@@ -43,21 +43,22 @@ export type Database = {
         Row: {
           created_at: string
           id: string
-          messages_json: Json
+          messages_json: NonNullable<Json>
           project_id: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
-          messages_json?: Json
+          messages_json?: NonNullable<Json>
           project_id: string
           user_id: string
         }
         Update: {
           created_at?: string
           id?: string
-          messages_json?: Json
+          messages_json?: NonNullable<Json>
           project_id?: string
           user_id?: string
         }
@@ -81,6 +82,7 @@ export type Database = {
           task_type: string
           tokens_used: number | null
         }
+        ComputedFields: never
         Insert: {
           cost_estimate?: number | null
           created_at?: string
@@ -118,6 +120,7 @@ export type Database = {
           id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           avatar_url?: string | null
           created_at?: string
@@ -144,6 +147,7 @@ export type Database = {
           name: string
           owner_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           description?: string | null
@@ -169,6 +173,7 @@ export type Database = {
           raw_content: string
           source_type: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -207,13 +212,14 @@ export type Database = {
           priority: string | null
           severity: string | null
           status: string | null
-          steps_json: Json
+          steps_json: NonNullable<Json>
           test_data: string | null
           test_scenario_id: string
           test_type: string | null
           title: string
           version: number | null
         }
+        ComputedFields: never
         Insert: {
           ai_generated?: boolean | null
           approved?: boolean | null
@@ -225,7 +231,7 @@ export type Database = {
           priority?: string | null
           severity?: string | null
           status?: string | null
-          steps_json?: Json
+          steps_json?: NonNullable<Json>
           test_data?: string | null
           test_scenario_id: string
           test_type?: string | null
@@ -243,7 +249,7 @@ export type Database = {
           priority?: string | null
           severity?: string | null
           status?: string | null
-          steps_json?: Json
+          steps_json?: NonNullable<Json>
           test_data?: string | null
           test_scenario_id?: string
           test_type?: string | null
@@ -262,7 +268,7 @@ export type Database = {
       }
       test_plans: {
         Row: {
-          content_json: Json
+          content_json: NonNullable<Json>
           created_at: string
           id: string
           project_id: string
@@ -270,8 +276,9 @@ export type Database = {
           status: string
           version: number
         }
+        ComputedFields: never
         Insert: {
-          content_json: Json
+          content_json: NonNullable<Json>
           created_at?: string
           id?: string
           project_id: string
@@ -280,7 +287,7 @@ export type Database = {
           version?: number
         }
         Update: {
-          content_json?: Json
+          content_json?: NonNullable<Json>
           created_at?: string
           id?: string
           project_id?: string
@@ -314,6 +321,7 @@ export type Database = {
           test_plan_id: string
           title: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           description?: string | null
@@ -345,7 +353,7 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      can_access_project: { Args: { p_project_id: string }; Returns: boolean }
+      [_ in never]: never
     }
     Enums: {
       [_ in never]: never
