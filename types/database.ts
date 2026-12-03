@@ -114,6 +114,43 @@ export type Database = {
           },
         ]
       }
+      audit_log: {
+        Row: {
+          action: string
+          actor_id: string | null
+          created_at: string
+          id: number
+          new_data: Json | null
+          old_data: Json | null
+          project_id: string | null
+          record_id: string
+          table_name: string
+        }
+        ComputedFields: never
+        Insert: {
+          action: string
+          actor_id?: string | null
+          created_at?: string
+          id?: never
+          new_data?: Json | null
+          old_data?: Json | null
+          project_id?: string | null
+          record_id: string
+          table_name: string
+        }
+        Update: {
+          action?: string
+          actor_id?: string | null
+          created_at?: string
+          id?: never
+          new_data?: Json | null
+          old_data?: Json | null
+          project_id?: string | null
+          record_id?: string
+          table_name?: string
+        }
+        Relationships: []
+      }
       profiles: {
         Row: {
           avatar_url: string | null
@@ -203,6 +240,42 @@ export type Database = {
           },
         ]
       }
+      test_case_versions: {
+        Row: {
+          changed_by: string | null
+          created_at: string
+          id: number
+          snapshot: NonNullable<Json>
+          test_case_id: string
+          version: number
+        }
+        ComputedFields: never
+        Insert: {
+          changed_by?: string | null
+          created_at?: string
+          id?: never
+          snapshot: NonNullable<Json>
+          test_case_id: string
+          version: number
+        }
+        Update: {
+          changed_by?: string | null
+          created_at?: string
+          id?: never
+          snapshot?: NonNullable<Json>
+          test_case_id?: string
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "test_case_versions_test_case_id_fkey"
+            columns: ["test_case_id"]
+            isOneToOne: false
+            referencedRelation: "test_cases"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       test_cases: {
         Row: {
           ai_generated: boolean | null
@@ -265,6 +338,42 @@ export type Database = {
             columns: ["test_scenario_id"]
             isOneToOne: false
             referencedRelation: "test_scenarios"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      test_plan_versions: {
+        Row: {
+          changed_by: string | null
+          created_at: string
+          id: number
+          snapshot: NonNullable<Json>
+          test_plan_id: string
+          version: number
+        }
+        ComputedFields: never
+        Insert: {
+          changed_by?: string | null
+          created_at?: string
+          id?: never
+          snapshot: NonNullable<Json>
+          test_plan_id: string
+          version: number
+        }
+        Update: {
+          changed_by?: string | null
+          created_at?: string
+          id?: never
+          snapshot?: NonNullable<Json>
+          test_plan_id?: string
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "test_plan_versions_test_plan_id_fkey"
+            columns: ["test_plan_id"]
+            isOneToOne: false
+            referencedRelation: "test_plans"
             referencedColumns: ["id"]
           },
         ]
