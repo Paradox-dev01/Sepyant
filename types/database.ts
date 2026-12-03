@@ -353,7 +353,15 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      save_generated_test_plan: {
+        Args: {
+          p_plan: Json
+          p_project_id: string
+          p_requirement_text: string
+          p_source_type?: string
+        }
+        Returns: Json
+      }
     }
     Enums: {
       [_ in never]: never
