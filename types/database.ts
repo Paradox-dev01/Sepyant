@@ -81,6 +81,7 @@ export type Database = {
           project_id: string
           task_type: string
           tokens_used: number | null
+          user_id: string | null
         }
         ComputedFields: never
         Insert: {
@@ -91,6 +92,7 @@ export type Database = {
           project_id: string
           task_type: string
           tokens_used?: number | null
+          user_id?: string | null
         }
         Update: {
           cost_estimate?: number | null
@@ -100,6 +102,7 @@ export type Database = {
           project_id?: string
           task_type?: string
           tokens_used?: number | null
+          user_id?: string | null
         }
         Relationships: [
           {
