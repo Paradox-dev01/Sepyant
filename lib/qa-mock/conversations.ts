@@ -10,7 +10,9 @@
 
 import { C } from '@/lib/theme';
 
-export const CONVERSATIONS_KEY = 'conversations.v1';
+// [SEPYANT 2.2] v2: adds the `locked` flag (read-only conversations). Bumping
+// the key discards stale v1 rows whose shape predates the flag.
+export const CONVERSATIONS_KEY = 'conversations.v2';
 
 export const CATEGORIES = ['Bug Reports', 'Test Plans', 'Test Cases', 'Documentation', 'Regression Testing'] as const;
 export type Category = (typeof CATEGORIES)[number];
@@ -35,6 +37,10 @@ export type Conversation = {
   category: Category;
   pinned: boolean;
   archived: boolean;
+  // [SEPYANT 2.2] read-only guard — locked conversations cannot receive new
+  // messages and their title/move/delete actions are disabled until unlocked.
+  // NOT related to authentication or permissions.
+  locked: boolean;
   createdAt: string;
   updatedAt: string;
   messages: ChatMessage[];
@@ -63,6 +69,27 @@ export const STANDALONE_PROJECT: MockProject = {
   blurb: 'Quick chats that are not tied to a project.',
 };
 
+/** True when the conversation is a standalone chat (never rendered inside a project). */
+export function isStandalone(c: Conversation): boolean {
+  return c.projectId === STANDALONE_PROJECT.id;
+}
+
+/**
+ * [SEPYANT 2.2] Does this conversation belong to the given project for tree
+ * rendering? Primary match is by id; conversations whose projectId matches no
+ * known server project (frontend seed rows) fall back to name matching so
+ * demo data still nests under a same-named project.
+ */
+export function conversationBelongsToProject(
+  c: Conversation,
+  project: { id: string; name: string },
+  knownProjectIds: Set<string>
+): boolean {
+  if (isStandalone(c)) return false;
+  if (c.projectId === project.id) return true;
+  return !knownProjectIds.has(c.projectId) && c.projectName === project.name;
+}
+
 // ------------------------------------------------------------ messages
 const m = (id: string, role: 'user' | 'assistant', content: string, hours: number, meta?: string): ChatMessage => ({
   id,
@@ -83,6 +110,7 @@ export const CONVERSATIONS_SEED: Conversation[] = [
     category: 'Bug Reports',
     pinned: true,
     archived: false,
+    locked: false,
     createdAt: hoursAgo(76),
     updatedAt: hoursAgo(2),
     messages: [
@@ -100,6 +128,7 @@ export const CONVERSATIONS_SEED: Conversation[] = [
     category: 'Test Plans',
     pinned: false,
     archived: false,
+    locked: false,
     createdAt: hoursAgo(60),
     updatedAt: hoursAgo(6),
     messages: [
@@ -117,6 +146,7 @@ export const CONVERSATIONS_SEED: Conversation[] = [
     category: 'Test Cases',
     pinned: false,
     archived: false,
+    locked: false,
     createdAt: hoursAgo(48),
     updatedAt: hoursAgo(10),
     messages: [
@@ -134,6 +164,7 @@ export const CONVERSATIONS_SEED: Conversation[] = [
     category: 'Regression Testing',
     pinned: false,
     archived: false,
+    locked: false,
     createdAt: hoursAgo(30),
     updatedAt: hoursAgo(30),
     messages: [
@@ -149,6 +180,7 @@ export const CONVERSATIONS_SEED: Conversation[] = [
     category: 'Documentation',
     pinned: false,
     archived: false,
+    locked: false,
     createdAt: hoursAgo(26),
     updatedAt: hoursAgo(20),
     messages: [
@@ -166,6 +198,7 @@ export const CONVERSATIONS_SEED: Conversation[] = [
     category: 'Test Cases',
     pinned: true,
     archived: false,
+    locked: false,
     createdAt: hoursAgo(54),
     updatedAt: hoursAgo(4),
     messages: [
@@ -183,6 +216,7 @@ export const CONVERSATIONS_SEED: Conversation[] = [
     category: 'Bug Reports',
     pinned: false,
     archived: false,
+    locked: false,
     createdAt: hoursAgo(44),
     updatedAt: hoursAgo(40),
     messages: [
@@ -198,6 +232,7 @@ export const CONVERSATIONS_SEED: Conversation[] = [
     category: 'Test Plans',
     pinned: false,
     archived: true,
+    locked: false,
     createdAt: hoursAgo(90),
     updatedAt: hoursAgo(72),
     messages: [
@@ -215,6 +250,7 @@ export const CONVERSATIONS_SEED: Conversation[] = [
     category: 'Test Plans',
     pinned: false,
     archived: false,
+    locked: false,
     createdAt: hoursAgo(20),
     updatedAt: hoursAgo(1),
     messages: [

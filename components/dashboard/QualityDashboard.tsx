@@ -421,7 +421,7 @@ export default function QualityDashboard({
                   </div>
                   <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                     {([
-                      { label: 'Total projects', value: projects.length, sub: 'active QA workspaces', Icon: FolderKanban, href: '/projects' },
+                      { label: 'Total projects', value: projects.length, sub: 'active QA workspaces', Icon: FolderKanban, href: '/projects/all' },
                       { label: 'Conversations', value: CONVERSATIONS_SEED.filter((c) => !c.archived).length, sub: 'across all projects', Icon: MessageSquare, href: '/conversations' },
                       { label: 'QA documents', value: DOCUMENTS_SEED.length, sub: 'bugs · plans · reports', Icon: FileText, href: '/bug-reports' },
                       { label: 'Team members', value: TEAM_SEED.length, sub: `${FRAMEWORKS.length} automation frameworks`, Icon: Users, href: '/team' },

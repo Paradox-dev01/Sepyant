@@ -10,7 +10,7 @@ export default async function SettingsGeneralPage() {
     return <GeneralSettings userEmail={DEV_USER.email} />;
   }
 
-  const supabase = createClient();
+  const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();

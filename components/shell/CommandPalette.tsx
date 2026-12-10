@@ -54,7 +54,7 @@ export default function CommandPalette({ open, onClose, projects }: { open: bool
 
   const entries: PaletteEntry[] = useMemo(() => {
     const nav: PaletteEntry[] = [
-      { id: 'nav-projects', label: 'All projects', group: 'Navigate', hint: 'Workspace', href: '/projects', keywords: 'projects overview workspace' },
+      { id: 'nav-projects', label: 'All projects', group: 'Navigate', hint: 'Workspace', href: '/projects/all', keywords: 'projects overview workspace' },
       { id: 'nav-conversations', label: 'Conversations', group: 'Navigate', hint: 'Workspace', href: '/conversations', keywords: 'chats threads history' },
       { id: 'nav-dashboard', label: 'Quality analytics', group: 'Navigate', hint: 'Insights', href: '/dashboard', keywords: 'dashboard quality coverage analytics test' },
       { id: 'nav-bug-reports', label: 'Bug reports', group: 'Navigate', hint: 'QA library', href: '/bug-reports', keywords: 'bugs defects issues' },

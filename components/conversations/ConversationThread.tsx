@@ -10,15 +10,24 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArchiveRestore, Bookmark, ChevronLeft, FileText, Link2, Pin, SendHorizontal, Sparkles, Trash2, User } from 'lucide-react';
+import { ArchiveRestore, Bookmark, ChevronLeft, FileText, Link2, Lock, Pin, SendHorizontal, Sparkles, Trash2, User } from 'lucide-react';
 import { C, alpha } from '@/lib/theme';
 import AppShell from '@/components/shell/AppShell';
 import { Button, Chip, EmptyState, IconBtn, Menu, Modal, Field, inputStyle } from '@/components/shell/bits';
 import { toast } from '@/components/shell/Toast';
 import { fmtDateTime, relTime, uid, useMockStore } from '@/lib/mock-store';
 import { CATEGORY_META, CONVERSATIONS_KEY, CONVERSATIONS_SEED, mockReply, type Conversation } from '@/lib/qa-mock/conversations';
+import { MoveToProjectModal, useConversationActions } from '@/components/conversations/ConversationManage';
+import { CURRENT_AI_SETUP } from '@/lib/ai/model-info';
 import { RESOURCES_KEY, RESOURCES_SEED, resourcesSeedFor, type ComposerAttachment, type ProjectResource } from '@/lib/qa-mock/resources';
 import ResourceBar, { createAttachmentsFromFiles } from '@/components/workspace/composer/ResourceBar';
+
+/** Pretty display label for the configured default model (composer pill). */
+function modelDisplayLabel(): string {
+  const raw = CURRENT_AI_SETUP.model.split('/')[1] || CURRENT_AI_SETUP.model;
+  const base = raw.replace(/:free$/i, '').replace(/-/g, ' ');
+  return base.charAt(0).toUpperCase() + base.slice(1);
+}
 
 /** Render **bold** spans inside a line. */
 function boldSpans(line: string, keyPrefix: string) {
@@ -65,6 +74,8 @@ export default function ConversationThread({
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState('');
   const [deleting, setDeleting] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const conversationActions = useConversationActions();
   const scrollRef = useRef<HTMLDivElement>(null);
   const timerRef = useRef<number | null>(null);
   // [SEPYANT 2.1] resource input for this conversation
@@ -74,6 +85,7 @@ export default function ConversationThread({
   const [dragOver, setDragOver] = useState(false);
 
   const conversation = useMemo(() => conversations.find((c) => c.id === id) || null, [conversations, id]);
+  const locked = conversation?.locked === true;
   const projectResources = useMemo<ProjectResource[]>(() => resourceMap[conversation?.projectId || ''] || resourcesSeedFor(conversation?.projectId || ''), [resourceMap, conversation?.projectId]);
   const uploading = attachments.some((a) => a.kind === 'file' && a.status === 'uploading');
 
@@ -107,6 +119,7 @@ export default function ConversationThread({
 
   function send() {
     const text = draft.trim();
+    if (locked) return;
     if ((!text && !attachments.some((a) => a.status !== 'error') && selectedResourceIds.length === 0) || thinking || uploading) return;
     const nowIso = new Date().toISOString();
     const reusedNames = selectedResourceIds.map((id) => projectResources.find((r) => r.id === id)?.name).filter(Boolean) as string[];
@@ -168,6 +181,7 @@ export default function ConversationThread({
           <div style={{ width: 1, height: 16, background: C.border, flexShrink: 0 }} />
           <div style={{ flex: 1, minWidth: 180, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             {conversation.pinned && <Pin size={12} color={C.warning} aria-label="Pinned" />}
+            {locked && <Lock size={12} color={C.warning} aria-label="Locked (read-only)" />}
             <h1 style={{ fontSize: 14.5, fontWeight: 650, color: C.fg, margin: 0, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', maxWidth: 380 }}>{conversation.title}</h1>
             <Chip color={color}>{conversation.category}</Chip>
             <span style={{ fontSize: 11, color: C.fgMuted }}>{conversation.projectName}</span>
@@ -204,14 +218,19 @@ export default function ConversationThread({
                         router.push('/conversations');
                       },
                     },
+                conversation.locked
+                  ? { label: 'Unlock', onSelect: () => conversationActions.setLocked(conversation!, false) }
+                  : { label: 'Lock', onSelect: () => conversationActions.setLocked(conversation!, true) },
                 {
                   label: 'Rename…',
+                  disabled: conversation.locked,
                   onSelect: () => {
                     setRenameValue(conversation.title);
                     setRenaming(true);
                   },
                 },
-                { label: 'Delete…', danger: true, onSelect: () => setDeleting(true) },
+                { label: 'Move to project…', disabled: conversation.locked, onSelect: () => setMoving(true) },
+                { label: 'Delete…', danger: true, disabled: conversation.locked, onSelect: () => setDeleting(true) },
               ]}
             />
           </div>
@@ -322,6 +341,12 @@ export default function ConversationThread({
             </div>
           )}
           <div style={{ maxWidth: 780, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {locked && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: alpha(C.warning, 6), border: `1px solid ${alpha(C.warning, 27)}`, borderRadius: 8, padding: '8px 12px' }}>
+                <Lock size={12} color={C.warning} />
+                <span style={{ fontSize: 11.5, color: C.warning, flex: 1 }}>This conversation is locked — it is read-only until you unlock it from the menu above.</span>
+              </div>
+            )}
             {/* [SEPYANT 2.1] resource input area: files, URLs, project resources */}
             <ResourceBar
               projectId={conversation.projectId}
@@ -362,22 +387,35 @@ export default function ConversationThread({
                     send();
                   }
                 }}
-                placeholder={`Message about ${conversation.category.toLowerCase()}… (Enter to send, Shift+Enter for a new line)`}
+                disabled={locked}
+                placeholder={locked ? 'This conversation is locked (read-only)' : `Message about ${conversation.category.toLowerCase()}… (Enter to send, Shift+Enter for a new line)`}
                 aria-label="Message draft"
                 rows={2}
-                style={{ ...inputStyle, resize: 'none', minHeight: 44, maxHeight: 140, lineHeight: 1.5 }}
+                style={{ ...inputStyle, resize: 'none', minHeight: 44, maxHeight: 140, lineHeight: 1.5, opacity: locked ? 0.6 : 1 }}
               />
-              <Button variant="primary" onClick={send} disabled={(!draft.trim() && !attachments.some((a) => a.status !== 'error') && selectedResourceIds.length === 0) || thinking || uploading} ariaLabel="Send message">
+              <Button variant="primary" onClick={send} disabled={locked || (!draft.trim() && !attachments.some((a) => a.status !== 'error') && selectedResourceIds.length === 0) || thinking || uploading} ariaLabel="Send message">
                 {uploading ? <span className="animate-pulse-dot">…</span> : <SendHorizontal size={14} />} Send
               </Button>
             </div>
-            <div style={{ fontSize: 10, color: C.fgMuted, display: 'flex', alignItems: 'center', gap: 5 }}>
+            <div style={{ fontSize: 10, color: C.fgMuted, display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
               <Sparkles size={10} color={C.ai} />
-              Demo mode — replies are simulated locally; files and URLs stay in your browser and their contents are never read.
+              <span
+                title="Configured default route — real generation requires the backend connection; replies in this demo are simulated locally"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 10, fontWeight: 600, color: C.fgDim, background: C.surface2, border: `1px solid ${C.border}`, padding: '1px 8px', borderRadius: 999 }}
+              >
+                Default model: {modelDisplayLabel()} · OpenRouter
+              </span>
+              <a href="/settings/gateway" title="Change the model/provider configuration in Settings" style={{ color: C.fgMuted, fontSize: 10, textDecoration: 'underline', textUnderlineOffset: 2 }}>
+                Change in Settings
+              </a>
+              <span>Demo mode — replies are simulated locally; files and URLs stay in your browser and their contents are never read.</span>
             </div>
           </div>
         </div>
       </div>
+
+      {/* move-to-project modal (shared implementation) */}
+      {moving && <MoveToProjectModal conversation={conversation} projects={projects} onClose={() => setMoving(false)} />}
 
       {/* rename modal */}
       {renaming && (

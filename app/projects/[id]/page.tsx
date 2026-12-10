@@ -4,19 +4,22 @@ import { DEV_BYPASS, DEV_USER, getDevProject, getDevProjects, getDevTestPlans } 
 import { loadDevStoreOnce } from '@/lib/dev-store-persistence';
 import Workspace from './workspace';
 
-export default async function ProjectPage({ params }: { params: { id: string } }) {
+export default async function ProjectPage({ params }: { params: Promise<{ id: string }> }) {
+  // [NEXT 15] params is a Promise in Next 15+ and must be awaited.
+  const { id } = await params;
+
   // [FRONTEND-FIRST DEV BYPASS] serve mock workspace data from the in-memory
   // dev store instead of Supabase. The original data flow below is untouched.
   if (DEV_BYPASS) {
     // [DEV MOCK PERSISTENCE] hydrate the mock store from disk (first access
     // in this server process only) so crafted demo data survives restarts.
     loadDevStoreOnce();
-    const devProject = getDevProject(params.id);
+    const devProject = getDevProject(id);
     if (!devProject) redirect('/projects');
 
     return (
       <Workspace
-        project={{ id: devProject.id, name: devProject.name }}
+        project={{ id: devProject.id, name: devProject.name, description: devProject.description, archived: devProject.archived, locked: devProject.locked }}
         allProjects={getDevProjects().map((p) => ({ id: p.id, name: p.name }))}
         initialTestPlans={getDevTestPlans(devProject.id)}
         userEmail={DEV_USER.email}
@@ -24,7 +27,7 @@ export default async function ProjectPage({ params }: { params: { id: string } }
     );
   }
 
-  const supabase = createClient();
+  const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
@@ -34,7 +37,7 @@ export default async function ProjectPage({ params }: { params: { id: string } }
   const { data: project } = await supabase
     .from('projects')
     .select('id, name')
-    .eq('id', params.id)
+    .eq('id', id)
     .single();
 
   if (!project) redirect('/projects');

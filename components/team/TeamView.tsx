@@ -74,7 +74,7 @@ const KIND_META: Record<ActivityKind, { Icon: LucideIcon; color: string }> = {
 };
 
 const SHARED_META: Record<SharedKind, { Icon: LucideIcon; color: string; route: string }> = {
-  project: { Icon: FolderKanban, color: C.accent, route: '/projects' },
+  project: { Icon: FolderKanban, color: C.accent, route: '/projects/all' },
   conversation: { Icon: MessageSquare, color: C.success, route: '/conversations' },
   document: { Icon: FileText, color: C.ai, route: '/bug-reports' },
 };

@@ -19,7 +19,7 @@ export default async function SettingsLayout({ children }: { children: React.Rea
     return <SettingsShell userEmail={DEV_USER.email}>{children}</SettingsShell>;
   }
 
-  const supabase = createClient();
+  const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();

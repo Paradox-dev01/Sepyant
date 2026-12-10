@@ -19,7 +19,7 @@ export default async function SettingsProvidersPage() {
     return <ProvidersSettings keyStatus={keyStatus} userEmail={DEV_USER.email} />;
   }
 
-  const supabase = createClient();
+  const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();

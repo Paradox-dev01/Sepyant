@@ -55,9 +55,13 @@ async function persistViaDevApi(method: 'PATCH' | 'DELETE', caseId: string, fiel
 export default function IDEPanel({
   artifacts,
   onUpdate,
+  readOnly = false,
 }: {
   artifacts: Artifact[];
   onUpdate: (arts: Artifact[]) => void;
+  // [SEPYANT 2.2] locked projects are read-only: review edits, approvals and
+  // deletes are disabled until the project is unlocked (sidebar menu).
+  readOnly?: boolean;
 }) {
   // [FRONTEND-FIRST DEV BYPASS] don't build a Supabase browser client while
   // auth is bypassed; the persist helpers below become no-ops in dev mode.
@@ -456,36 +460,48 @@ export default function IDEPanel({
                   <div onClick={(e) => e.stopPropagation()} style={{ padding: '16px 0 20px 82px', borderBottom: `1px solid ${C.border}` }}>
                     <div style={{ marginBottom: 14 }}>
                       <div style={{ fontSize: 10, fontFamily: 'var(--font-mono)', color: C.fgMuted, marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.06em' }}>Title</div>
-                      <EditableText
-                        value={tc.title}
-                        style={{ fontSize: 13, color: C.fg }}
-                        onChange={(v) => editCase(art, tc, { ...tc, title: v }, { title: v })}
-                      />
+                      {readOnly ? (
+                        <div style={{ fontSize: 13, color: C.fg }}>{tc.title}</div>
+                      ) : (
+                        <EditableText
+                          value={tc.title}
+                          style={{ fontSize: 13, color: C.fg }}
+                          onChange={(v) => editCase(art, tc, { ...tc, title: v }, { title: v })}
+                        />
+                      )}
                     </div>
                     <div style={{ marginBottom: 14 }}>
                       <div style={{ fontSize: 10, fontFamily: 'var(--font-mono)', color: C.fgMuted, marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.06em' }}>Steps</div>
                       {tc.steps.map((s, si) => (
                         <div key={si} style={{ display: 'flex', gap: 10, padding: '5px 0', borderBottom: `1px solid ${C.border}` }}>
                           <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: C.accent, minWidth: 20, flexShrink: 0 }}>{String(si + 1).padStart(2, '0')}</span>
-                          <EditableText
-                            value={s}
-                            style={{ fontSize: 12, color: C.fgDim }}
-                            onChange={(v) => {
-                              const newSteps = tc.steps.map((st, j) => (j === si ? v : st));
-                              editCase(art, tc, { ...tc, steps: newSteps }, { steps_json: newSteps });
-                            }}
-                          />
+                          {readOnly ? (
+                            <span style={{ fontSize: 12, color: C.fgDim }}>{s}</span>
+                          ) : (
+                            <EditableText
+                              value={s}
+                              style={{ fontSize: 12, color: C.fgDim }}
+                              onChange={(v) => {
+                                const newSteps = tc.steps.map((st, j) => (j === si ? v : st));
+                                editCase(art, tc, { ...tc, steps: newSteps }, { steps_json: newSteps });
+                              }}
+                            />
+                          )}
                         </div>
                       ))}
                     </div>
                     <div style={{ marginBottom: 14 }}>
                       <div style={{ fontSize: 10, fontFamily: 'var(--font-mono)', color: C.fgMuted, marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.06em' }}>Expected Result</div>
-                      <EditableText
-                        value={tc.expected}
-                        multiline
-                        style={{ fontSize: 12, color: C.fgDim, lineHeight: 1.6 }}
-                        onChange={(v) => editCase(art, tc, { ...tc, expected: v }, { expected_result: v })}
-                      />
+                      {readOnly ? (
+                        <div style={{ fontSize: 12, color: C.fgDim, lineHeight: 1.6 }}>{tc.expected}</div>
+                      ) : (
+                        <EditableText
+                          value={tc.expected}
+                          multiline
+                          style={{ fontSize: 12, color: C.fgDim, lineHeight: 1.6 }}
+                          onChange={(v) => editCase(art, tc, { ...tc, expected: v }, { expected_result: v })}
+                        />
+                      )}
                     </div>
                     {/* [PHASE 1] Read-only execution status, separate from the
                         review controls below. Actual runs are Phase 2. */}
@@ -497,35 +513,43 @@ export default function IDEPanel({
                       </div>
                     </div>
                     <div style={{ display: 'flex', gap: 6 }}>
-                      <button
-                        onClick={() => {
-                          // [PHASE 1] Approving returns to the correct review
-                          // state on un-approve (previously collapsed to
-                          // 'draft', losing the needs-review signal).
-                          const approving = tc.reviewStatus !== 'approved';
-                          const nextReview: TC['reviewStatus'] = approving ? 'approved' : tc.needsVerification ? 'needs_review' : 'draft';
-                          editCase(art, tc, { ...tc, reviewStatus: nextReview }, { approved: approving });
-                        }}
-                        style={{
-                          fontSize: 11,
-                          padding: '4px 12px',
-                          borderRadius: 4,
-                          border: `1px solid ${tc.reviewStatus === 'approved' ? C.success : C.border}`,
-                          background: tc.reviewStatus === 'approved' ? alpha(C.success, 8) : 'transparent',
-                          color: tc.reviewStatus === 'approved' ? C.success : C.fgDim,
-                          cursor: 'pointer',
-                        }}
-                      >
-                        {tc.reviewStatus === 'approved' ? '✓ Approved' : 'Approve'}
-                      </button>
-                      <button
-                        onClick={() => deleteCase(art, tci)}
-                        aria-label={`Delete test case ${tc.displayId}`}
-                        title="Deletes after a short undo window"
-                        style={{ fontSize: 11, padding: '4px 12px', borderRadius: 4, border: `1px solid ${C.border}`, background: 'transparent', color: C.fgMuted, cursor: 'pointer', marginLeft: 'auto' }}
-                      >
-                        Delete
-                      </button>
+                      {readOnly ? (
+                        <span style={{ fontSize: 11, color: C.fgMuted, alignSelf: 'center' }}>
+                          Project locked — unlock it from the sidebar menu to review cases.
+                        </span>
+                      ) : (
+                        <>
+                          <button
+                            onClick={() => {
+                              // [PHASE 1] Approving returns to the correct review
+                              // state on un-approve (previously collapsed to
+                              // 'draft', losing the needs-review signal).
+                              const approving = tc.reviewStatus !== 'approved';
+                              const nextReview: TC['reviewStatus'] = approving ? 'approved' : tc.needsVerification ? 'needs_review' : 'draft';
+                              editCase(art, tc, { ...tc, reviewStatus: nextReview }, { approved: approving });
+                            }}
+                            style={{
+                              fontSize: 11,
+                              padding: '4px 12px',
+                              borderRadius: 4,
+                              border: `1px solid ${tc.reviewStatus === 'approved' ? C.success : C.border}`,
+                              background: tc.reviewStatus === 'approved' ? alpha(C.success, 8) : 'transparent',
+                              color: tc.reviewStatus === 'approved' ? C.success : C.fgDim,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {tc.reviewStatus === 'approved' ? '✓ Approved' : 'Approve'}
+                          </button>
+                          <button
+                            onClick={() => deleteCase(art, tci)}
+                            aria-label={`Delete test case ${tc.displayId}`}
+                            title="Deletes after a short undo window"
+                            style={{ fontSize: 11, padding: '4px 12px', borderRadius: 4, border: `1px solid ${C.border}`, background: 'transparent', color: C.fgMuted, cursor: 'pointer', marginLeft: 'auto' }}
+                          >
+                            Delete
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
                 )}

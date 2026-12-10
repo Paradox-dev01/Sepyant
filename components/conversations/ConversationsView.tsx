@@ -18,6 +18,7 @@ import {
   FileText,
   History,
   ListChecks,
+  Lock,
   MessageSquare,
   Pin,
   Plus,
@@ -30,6 +31,7 @@ import { Button, Chip, EmptyState, Field, FilterChips, IconBtn, Menu, Modal, Pag
 import { toast } from '@/components/shell/Toast';
 import { relTime, uid, useMockStore } from '@/lib/mock-store';
 import { CATEGORIES, CATEGORY_META, CONVERSATIONS_KEY, CONVERSATIONS_SEED, CONVERSATION_PROJECTS, STANDALONE_PROJECT, type Category, type Conversation } from '@/lib/qa-mock/conversations';
+import { MoveToProjectModal, useConversationActions } from '@/components/conversations/ConversationManage';
 
 const CATEGORY_ICON: Record<Category, LucideIcon> = {
   'Bug Reports': Bug,
@@ -58,13 +60,18 @@ export default function ConversationsView({
   const [renaming, setRenaming] = useState<Conversation | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [deleting, setDeleting] = useState<Conversation | null>(null);
+  const [moving, setMoving] = useState<Conversation | null>(null);
+  const conversationActions = useConversationActions();
   const [newTitle, setNewTitle] = useState('');
   const [newProject, setNewProject] = useState(CONVERSATION_PROJECTS[0].id);
   const [newCategory, setNewCategory] = useState<Category>('Test Cases');
 
-  // Support "New conversation" deep link from the command palette.
+  // Support "New conversation" deep link from the command palette. Runs as a
+  // post-hydration effect on purpose (the modal must not exist in the server
+  // HTML, so opening it during the hydration render would mismatch).
   useEffect(() => {
     if (typeof window !== 'undefined' && window.location.search.includes('new=1')) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- post-hydration deep-link handling (see note above)
       setCreateOpen(true);
       window.history.replaceState({}, '', '/conversations');
     }
@@ -104,7 +111,12 @@ export default function ConversationsView({
   const projectOptions = useMemo(() => {
     const fromSeeds = CONVERSATION_PROJECTS.map((p) => ({ value: p.id, label: p.name }));
     const seedNames = new Set(CONVERSATION_PROJECTS.map((p) => p.name));
-    const fromServer = projects.filter((p) => !seedNames.has(p.name)).map((p) => ({ value: p.id, label: p.name }));
+    // [SEPYANT 2.2] Dedupe by id OR name — seed rows and server projects share
+    // ids in the dev demo, and a renamed project would otherwise produce a
+    // duplicate option (and a duplicate React key).
+    const fromServer = projects
+      .filter((p) => !seedNames.has(p.name) && !fromSeeds.some((s) => s.value === p.id))
+      .map((p) => ({ value: p.id, label: p.name }));
     // [UX SIMPLIFICATION] standalone chats ("New chat") group under a fixed
     // pseudo-project so they can also be created or filtered deliberately.
     return [{ value: STANDALONE_PROJECT.id, label: STANDALONE_PROJECT.name }, ...fromSeeds, ...fromServer];
@@ -124,6 +136,7 @@ export default function ConversationsView({
       category: newCategory,
       pinned: false,
       archived: false,
+      locked: false,
       createdAt: now,
       updatedAt: now,
       messages: [],
@@ -271,6 +284,7 @@ export default function ConversationsView({
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                           {c.pinned && <Pin size={11} color={C.warning} aria-label="Pinned" />}
+                          {c.locked && <Lock size={11} color={C.warning} aria-label="Locked (read-only)" />}
                           <span style={{ fontSize: 13, fontWeight: 600, color: C.fg, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{c.title}</span>
                           <Chip color={color}>{c.category}</Chip>
                         </div>
@@ -299,14 +313,19 @@ export default function ConversationsView({
                             c.archived
                               ? { label: 'Restore from archive', onSelect: () => setArchived(c, false) }
                               : { label: 'Archive', onSelect: () => setArchived(c, true) },
+                            c.locked
+                              ? { label: 'Unlock', onSelect: () => conversationActions.setLocked(c, false) }
+                              : { label: 'Lock', onSelect: () => conversationActions.setLocked(c, true) },
                             {
                               label: 'Rename…',
+                              disabled: c.locked,
                               onSelect: () => {
                                 setRenaming(c);
                                 setRenameValue(c.title);
                               },
                             },
-                            { label: 'Delete…', danger: true, onSelect: () => setDeleting(c) },
+                            { label: 'Move to project…', disabled: c.locked, onSelect: () => setMoving(c) },
+                            { label: 'Delete…', danger: true, disabled: c.locked, onSelect: () => setDeleting(c) },
                           ]}
                         />
                       </div>
@@ -355,6 +374,9 @@ export default function ConversationsView({
           </div>
         </Modal>
       )}
+
+      {/* move-to-project modal (shared implementation) */}
+      {moving && <MoveToProjectModal conversation={moving} projects={projects} onClose={() => setMoving(null)} />}
 
       {/* rename modal */}
       {renaming && (

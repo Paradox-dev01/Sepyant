@@ -16,7 +16,7 @@ import { createClient } from '@/lib/supabase/server';
 export async function requireProductionUser(): Promise<
   { ok: true; userId: string } | { ok: false }
 > {
-  const supabase = createClient();
+  const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
