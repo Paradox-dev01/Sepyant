@@ -3,8 +3,9 @@
 // ============================================================================
 // [SEPYANT 2.0] Minimal toast system — a tiny pub/sub so any 2.0 surface can
 // raise feedback (copy succeeded, document saved, member invited…) without a
-// state library. <ToastHost /> is mounted once inside AppSidebar, so toasts
-// work on every page that shows the sidebar (workspace + dashboard included).
+// state library. <ToastHost /> is mounted inside AppSidebar AND SettingsShell
+// (the two top-level shells never render on the same page), so toasts work on
+// every surface — workspace, dashboard and settings alike.
 // ============================================================================
 
 import { useEffect, useState } from 'react';

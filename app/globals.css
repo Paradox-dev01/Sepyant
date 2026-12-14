@@ -81,3 +81,12 @@ body {
   50% { opacity: 0.3; }
 }
 .animate-pulse-dot { animation: pulse-dot 1.4s ease-in-out infinite; }
+
+/*
+ * [UX SIMPLIFICATION] Subtle expand animation for collapsible sidebar groups.
+ */
+@keyframes sb-expand {
+  from { opacity: 0; transform: translateY(-3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.sb-expand { animation: sb-expand 150ms ease; }

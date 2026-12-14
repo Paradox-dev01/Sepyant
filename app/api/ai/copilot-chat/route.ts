@@ -30,7 +30,7 @@ export async function POST(req: NextRequest) {
   }
   // ===== end dev bypass =====
 
-  const supabase = createClient();
+  const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
