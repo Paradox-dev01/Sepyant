@@ -1,34 +1,77 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
+// ============================================================================
+// [SEPYANT 2.3] AppSidebar — NAVIGATION ONLY. The sidebar is for navigation;
+// the main screen is for conversation and work.
+// ============================================================================
+// Structure (top → bottom):
+//   1. Header            — logo + DEV badge + hide control (unchanged)
+//   2. Profile control   — avatar + name + unread dot; menu exposes
+//                          Notifications (unchanged)
+//   3. Quick actions     — "New chat" (returns the main area to the clean
+//                          welcome/conversation screen) + "New project"
+//                          (opens the main-area creation experience at
+//                          /projects/new). Navigation only — NEVER a form.
+//   4. PROJECTS          — nested tree: each project expands to show its own
+//                          conversations. Per-project and per-row three-dot
+//                          menus (rename / archive / lock / delete / move).
+//   5. CHATS             — standalone conversations. They never appear inside
+//                          a project unless explicitly moved.
+//   6. Collapsible nav   — Workspace / QA library / Collaborate
+//   7. Bottom            — Search (command palette) + Settings.
+// Archived items are hidden here and restorable from /conversations and the
+// All-projects overview (/projects/all). Expand state persists per browser
+// via the mock store.
+// ============================================================================
+
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
 import {
+  Bell,
   Bug,
+  ChevronDown,
   ClipboardList,
   Code2,
   FileText,
   Gauge,
   LayoutGrid,
+  Lock,
   MessageSquare,
+  Pin,
   Search,
   Settings as SettingsIcon,
   Users,
   type LucideIcon,
 } from 'lucide-react';
-import { C, alpha, useTheme } from '@/lib/theme';
-import { createClient } from '@/lib/supabase/client';
+import { C, alpha } from '@/lib/theme';
 import { DEV_BYPASS } from '@/lib/dev-bypass';
-import SettingsModal from './SettingsModal';
 import CommandPalette from '@/components/shell/CommandPalette';
 import NotificationsPopover, { useUnreadNotifications } from '@/components/shell/NotificationsPopover';
 import ToastHost from '@/components/shell/Toast';
+import { useMockStore } from '@/lib/mock-store';
+import {
+  CONVERSATIONS_KEY,
+  CONVERSATIONS_SEED,
+  conversationBelongsToProject,
+  isStandalone,
+  type Conversation,
+} from '@/lib/qa-mock/conversations';
+import { ConversationMenu } from '@/components/conversations/ConversationManage';
+import { ProjectMenu, type ProjectRef } from '@/components/projects/ProjectManage';
 
-type ProjectSummary = { id: string; name: string };
+export type ProjectSummary = {
+  id: string;
+  name: string;
+  description?: string | null;
+  archived?: boolean;
+  locked?: boolean;
+};
 
 // [SEPYANT 2.0] Full navigation model (Phase 8). 'project' remains the
 // default so every pre-2.0 caller (workspace, dashboard) is unchanged.
 export type SidebarView =
   | 'project'
+  | 'home' // [SEPYANT 2.3] welcome screen — no nav item matches, nothing highlights
   | 'projects'
   | 'conversations'
   | 'dashboard'
@@ -40,8 +83,14 @@ export type SidebarView =
 
 type NavItem = { key: SidebarView; label: string; href: string; Icon: LucideIcon };
 
-const NAV_SECTIONS: { label: string; items: NavItem[] }[] = [
+// [UX SIMPLIFICATION] Navigation is grouped into collapsible sections instead
+// of one long list. Every destination is preserved — sections just expand on
+// demand.
+type NavGroup = { id: string; label: string; items: NavItem[] };
+
+const NAV_GROUPS: NavGroup[] = [
   {
+    id: 'workspace',
     label: 'Workspace',
     items: [
       { key: 'projects', label: 'All projects', href: '/projects', Icon: LayoutGrid },
@@ -50,14 +99,16 @@ const NAV_SECTIONS: { label: string; items: NavItem[] }[] = [
     ],
   },
   {
+    id: 'library',
     label: 'QA library',
     items: [
       { key: 'bug-reports', label: 'Bug reports', href: '/bug-reports', Icon: Bug },
-      { key: 'test-plans', label: 'Test plans & cases', href: '/test-plans', Icon: ClipboardList },
-      { key: 'reports', label: 'Reports & docs', href: '/reports', Icon: FileText },
+      { key: 'test-plans', label: 'Test plans & test cases', href: '/test-plans', Icon: ClipboardList },
+      { key: 'reports', label: 'Reports & documents', href: '/reports', Icon: FileText },
     ],
   },
   {
+    id: 'collaborate',
     label: 'Collaborate',
     items: [
       { key: 'automation', label: 'Automation', href: '/automation', Icon: Code2 },
@@ -65,6 +116,33 @@ const NAV_SECTIONS: { label: string; items: NavItem[] }[] = [
     ],
   },
 ];
+
+const PROJECTS_GROUP_ID = 'projects';
+const CHATS_GROUP_ID = 'chats';
+const PROJECTS_OPEN_KEY = 'sidebar.projects.v1';
+
+// [SEPYANT 2.3] Expanded-by-default: Projects + Chats (the primary surfaces
+// per the brief). The link groups (Workspace / QA library / Collaborate) stay
+// folded so the rail reads calm on first visit — an active destination inside
+// a folded group shows a pulsing dot. The user's choice persists per browser.
+const DEFAULT_GROUPS: Record<string, boolean> = {
+  workspace: false,
+  library: false,
+  collaborate: false,
+  projects: true,
+  chats: true,
+};
+const GROUPS_KEY = 'sidebar.groups.v1';
+
+// Hydration-safe environment probe: the server snapshot is always false, the
+// client snapshot reads the real platform (no effect + setState needed).
+const emptySubscribe = () => () => {};
+const getIsMac = () => /mac/i.test(navigator.platform || navigator.userAgent);
+
+function sortConversations(a: Conversation, b: Conversation): number {
+  if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+  return b.updatedAt.localeCompare(a.updatedAt);
+}
 
 export default function AppSidebar({
   currentProjectId,
@@ -86,29 +164,23 @@ export default function AppSidebar({
   activeView?: SidebarView;
 }) {
   const router = useRouter();
-  // [FRONTEND-FIRST DEV BYPASS] don't build a Supabase browser client while
-  // auth is bypassed; creation goes through the dev-only API route instead.
-  const supabase = DEV_BYPASS ? null : createClient();
-  const [creating, setCreating] = useState(false);
-  const [newName, setNewName] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [createError, setCreateError] = useState('');
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const pathname = usePathname();
+  // [UX SIMPLIFICATION] profile menu at the top now hosts notification access.
   const [profileOpen, setProfileOpen] = useState(false);
-  // [SEPYANT 2.0] command palette + notifications live here so every page
-  // that renders the sidebar gets them for free.
-  const [paletteOpen, setPaletteOpen] = useState(false);
+  const profileRef = useRef<HTMLDivElement>(null);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [notificationsAnchor, setNotificationsAnchor] = useState(120);
-  const bellRef = useRef<HTMLDivElement>(null);
+  const [notificationsAnchor, setNotificationsAnchor] = useState(96);
+  // [SEPYANT 2.0] command palette lives here so every page that renders the
+  // sidebar gets it for free.
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const { count: unreadCount } = useUnreadNotifications();
-  const [isMac, setIsMac] = useState(false);
-  // [SEPYANT 2.1] quick light/dark toggle next to Settings.
-  const [theme, setTheme] = useTheme();
-
-  useEffect(() => {
-    setIsMac(/mac/i.test(navigator.platform || navigator.userAgent));
-  }, []);
+  const isMac = useSyncExternalStore(emptySubscribe, getIsMac, () => false);
+  // [SEPYANT 2.2] conversations drive the nested tree and the Chats section.
+  const [conversations] = useMockStore<Conversation[]>(CONVERSATIONS_KEY, CONVERSATIONS_SEED);
+  // Collapsible nav groups — remembered per browser via the mock store.
+  const [groups, setGroups] = useMockStore<Record<string, boolean>>(GROUPS_KEY, DEFAULT_GROUPS);
+  // Per-project expand state for the nested conversation lists.
+  const [openProjects, setOpenProjects] = useMockStore<Record<string, boolean>>(PROJECTS_OPEN_KEY, {});
 
   // Global Ctrl/Cmd+K shortcut for the command palette.
   useEffect(() => {
@@ -122,59 +194,64 @@ export default function AppSidebar({
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  async function handleCreate(e: React.FormEvent) {
-    e.preventDefault();
-    if (!newName.trim()) return;
-    setLoading(true);
-    setCreateError('');
-
-    // [FRONTEND-FIRST DEV BYPASS] create in the in-memory dev store via the
-    // dev-only API route instead of Supabase.
-    if (DEV_BYPASS) {
-      try {
-        const res = await fetch('/api/dev/projects', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: newName }),
-        });
-        const data = await res.json();
-        if (res.ok && data.project?.id) {
-          setNewName('');
-          setCreating(false);
-          router.push(`/projects/${data.project.id}`);
-          router.refresh();
-        } else {
-          setCreateError(data.error || 'Could not create the project.');
-        }
-      } catch {
-        setCreateError('Network error while creating the project.');
-      }
-      setLoading(false);
-      return;
+  // Close the profile menu on any outside click or Escape.
+  useEffect(() => {
+    if (!profileOpen) return;
+    function onDoc(e: MouseEvent) {
+      if (profileRef.current && !profileRef.current.contains(e.target as Node)) setProfileOpen(false);
     }
-
-    if (!supabase) {
-      setLoading(false);
-      return;
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') setProfileOpen(false);
     }
+    document.addEventListener('mousedown', onDoc);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDoc);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [profileOpen]);
 
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    const { data, error } = await supabase.from('projects').insert({ name: newName, owner_id: user!.id }).select().single();
-
-    setLoading(false);
-    if (!error && data) {
-      setNewName('');
-      setCreating(false);
-      router.push(`/projects/${data.id}`);
-      router.refresh();
-    } else {
-      // Surface failures instead of failing silently.
-      setCreateError(error?.message || 'Could not create the project.');
-    }
+  function toggleGroup(id: string) {
+    setGroups((prev) => {
+      const merged = { ...DEFAULT_GROUPS, ...prev };
+      merged[id] = !(prev[id] ?? DEFAULT_GROUPS[id]);
+      return merged;
+    });
   }
+
+  function toggleProject(id: string) {
+    setOpenProjects((prev) => ({ ...prev, [id]: !(prev[id] ?? false) }));
+  }
+
+  // [SEPYANT 2.3] New chat — returns the main area to the clean conversation
+  // screen (the /projects welcome composer). The standalone conversation is
+  // created lazily on the FIRST MESSAGE by the welcome composer, so no empty
+  // "New chat" rows accumulate in the Chats section. Nothing about projects
+  // is touched: no project is created or required.
+  function handleNewChat() {
+    router.push('/projects');
+  }
+
+  // ------------------------------------------------------------- derived
+  const knownProjectIds = useMemo(() => new Set(projects.map((p) => p.id)), [projects]);
+  const activeProjects = useMemo(() => projects.filter((p) => !p.archived), [projects]);
+  const archivedProjectCount = projects.length - activeProjects.length;
+
+  const childrenOf = useMemo(() => {
+    const map = new Map<string, Conversation[]>();
+    for (const p of activeProjects) {
+      map.set(
+        p.id,
+        conversations.filter((c) => conversationBelongsToProject(c, p, knownProjectIds) && !c.archived).sort(sortConversations)
+      );
+    }
+    return map;
+  }, [activeProjects, conversations, knownProjectIds]);
+
+  const standaloneChats = useMemo(
+    () => conversations.filter((c) => isStandalone(c) && !c.archived).sort(sortConversations),
+    [conversations]
+  );
 
   if (!visible) return null;
 
@@ -193,6 +270,133 @@ export default function AppSidebar({
     textAlign: 'left',
   });
 
+  const groupHeaderStyle: React.CSSProperties = {
+    width: '100%',
+    display: 'flex',
+    alignItems: 'center',
+    gap: 6,
+    padding: '10px 8px 4px',
+    border: 'none',
+    background: 'transparent',
+    cursor: 'pointer',
+    borderRadius: 5,
+  };
+
+  const groupContainsActive = (group: NavGroup): boolean => group.items.some((i) => i.key === activeView);
+
+  // ------------------------------------------------------------- tree rows
+  function ConversationRow({ conv }: { conv: Conversation }) {
+    const childActive = pathname === `/conversations/${conv.id}`;
+    return (
+      <div style={{ display: 'flex', alignItems: 'center', gap: 2, paddingLeft: 18 }}>
+        <button
+          onClick={() => router.push(`/conversations/${conv.id}`)}
+          title={`${conv.title} — ${conv.projectName}`}
+          style={{
+            flex: 1,
+            minWidth: 0,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            padding: '5px 8px',
+            borderRadius: 6,
+            border: 'none',
+            background: childActive ? C.surface2 : 'transparent',
+            color: childActive ? C.fg : C.fgDim,
+            cursor: 'pointer',
+            fontSize: 11.5,
+            textAlign: 'left',
+          }}
+          onMouseEnter={(e) => {
+            if (!childActive) e.currentTarget.style.background = alpha(C.surface2, 50);
+          }}
+          onMouseLeave={(e) => {
+            if (!childActive) e.currentTarget.style.background = 'transparent';
+          }}
+        >
+          <MessageSquare size={11} style={{ flexShrink: 0, opacity: 0.75 }} />
+          <span style={{ overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', flex: 1 }}>{conv.title}</span>
+          {conv.pinned && <Pin size={9} color={C.warning} aria-label="Pinned" />}
+          {conv.locked && <Lock size={9} color={C.warning} aria-label="Locked (read-only)" />}
+        </button>
+        <ConversationMenu conversation={conv} projects={projects} align="right" />
+      </div>
+    );
+  }
+
+  function ProjectRow({ p }: { p: ProjectSummary }) {
+    const expanded = openProjects[p.id] ?? false;
+    const children = childrenOf.get(p.id) || [];
+    const locked = p.locked === true;
+    const active = currentProjectId === p.id;
+    return (
+      <div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+          <button
+            onClick={() => toggleProject(p.id)}
+            aria-expanded={expanded}
+            aria-label={expanded ? `Collapse conversations of ${p.name}` : `Expand conversations of ${p.name}`}
+            title={expanded ? 'Collapse conversations' : 'Show conversations'}
+            style={{
+              background: 'none',
+              border: 'none',
+              color: C.fgMuted,
+              cursor: 'pointer',
+              padding: 3,
+              borderRadius: 4,
+              display: 'inline-flex',
+              flexShrink: 0,
+            }}
+          >
+            <ChevronDown size={11} style={{ transform: expanded ? 'none' : 'rotate(-90deg)', transition: 'transform 140ms ease' }} />
+          </button>
+          <button
+            onClick={() => router.push(`/projects/${p.id}`)}
+            title={locked ? `${p.name} (locked — read-only)` : p.name}
+            style={{
+              flex: 1,
+              minWidth: 0,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '6px 6px',
+              borderRadius: 6,
+              border: 'none',
+              background: active ? C.surface2 : 'transparent',
+              color: active ? C.fg : C.fgDim,
+              cursor: 'pointer',
+              fontSize: 12,
+              textAlign: 'left',
+            }}
+            onMouseEnter={(e) => {
+              if (!active) e.currentTarget.style.background = alpha(C.surface2, 50);
+            }}
+            onMouseLeave={(e) => {
+              if (!active) e.currentTarget.style.background = 'transparent';
+            }}
+          >
+            <span style={{ overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', flex: 1 }}>{p.name}</span>
+            {locked && <Lock size={10} color={C.warning} aria-label="Project locked" />}
+            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9.5, color: C.fgMuted, flexShrink: 0 }}>{children.length}</span>
+          </button>
+          <ProjectMenu project={p as ProjectRef} onOpen={() => router.push(`/projects/${p.id}`)} align="right" />
+        </div>
+        {expanded && (
+          <div className="sb-expand" style={{ display: 'flex', flexDirection: 'column', gap: 1, paddingBottom: 2 }}>
+            {children.map((c) => (
+              <ConversationRow key={c.id} conv={c} />
+            ))}
+            {children.length === 0 && (
+              <div style={{ padding: '4px 8px 4px 24px', fontSize: 10.5, color: C.fgMuted, lineHeight: 1.5 }}>
+                No conversations in this project yet.
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div style={{ width, background: C.sidebar, borderRight: `1px solid ${C.border}`, display: 'flex', flexDirection: 'column', flexShrink: 0, overflow: 'hidden', position: 'relative' }}>
       <button
@@ -208,6 +412,7 @@ export default function AppSidebar({
         </svg>
       </button>
 
+      {/* Header */}
       <div style={{ padding: '16px 14px 10px', display: 'flex', alignItems: 'center', gap: 9 }}>
         <div style={{ width: 26, height: 26, borderRadius: 6, background: `linear-gradient(135deg, ${C.accent}, #7c3aed)`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
           <svg width={12} height={12} viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
@@ -225,108 +430,301 @@ export default function AppSidebar({
         )}
       </div>
 
-      <div style={{ padding: '4px 10px 10px' }}>
-        {creating ? (
-          <form onSubmit={handleCreate}>
-            <input
-              autoFocus
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              onBlur={() => !newName && setCreating(false)}
-              placeholder="Project name"
-              aria-label="New project name"
-              style={{ width: '100%', padding: '7px 10px', borderRadius: 6, border: `1px solid ${C.accent}`, background: C.surface2, color: C.fg, fontSize: 13, outline: 'none', boxSizing: 'border-box' }}
-            />
-            {createError && (
-              <div style={{ marginTop: 6, fontSize: 11, color: C.danger, lineHeight: 1.4 }}>{createError}</div>
+      {/* Profile control — account menu + notification access (unread dot is
+          driven by the real mock-store notification state). */}
+      <div style={{ padding: '0 10px 6px', position: 'relative' }} ref={profileRef}>
+        <button
+          onClick={() => setProfileOpen((o) => !o)}
+          aria-expanded={profileOpen}
+          aria-haspopup="menu"
+          aria-label={unreadCount > 0 ? `Account, ${unreadCount} unread notifications` : 'Account'}
+          style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 9, padding: '7px 10px', borderRadius: 7, border: 'none', background: profileOpen ? C.surface2 : 'transparent', cursor: 'pointer', overflow: 'hidden' }}
+          onMouseEnter={(e) => {
+            if (!profileOpen) e.currentTarget.style.background = C.surface2;
+          }}
+          onMouseLeave={(e) => {
+            if (!profileOpen) e.currentTarget.style.background = 'transparent';
+          }}
+        >
+          <span style={{ position: 'relative', flexShrink: 0, display: 'flex' }}>
+            <span
+              style={{
+                width: 24,
+                height: 24,
+                borderRadius: '50%',
+                background: `linear-gradient(135deg, ${C.accent}, #7c3aed)`,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontSize: 10.5,
+                fontWeight: 700,
+                color: '#fff',
+              }}
+            >
+              {userEmail.charAt(0).toUpperCase()}
+            </span>
+            {unreadCount > 0 && (
+              <span
+                aria-hidden="true"
+                style={{ position: 'absolute', top: -3, right: -3, width: 10, height: 10, borderRadius: 999, background: C.danger, border: `2px solid ${C.sidebar}`, boxSizing: 'content-box' }}
+              />
             )}
-          </form>
-        ) : (
+          </span>
+          <span style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
+            <span style={{ display: 'block', fontSize: 12.5, color: C.fg, fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{userEmail}</span>
+            <span style={{ display: 'block', fontSize: 10, color: C.fgMuted }}>Account{unreadCount > 0 ? ` · ${unreadCount} unread` : ''}</span>
+          </span>
+          <ChevronDown size={13} style={{ color: C.fgMuted, flexShrink: 0, transform: profileOpen ? 'rotate(180deg)' : 'none', transition: 'transform 140ms ease' }} />
+        </button>
+
+        {profileOpen && (
+          <div
+            role="menu"
+            aria-label="Account menu"
+            style={{ position: 'absolute', top: 'calc(100% - 2px)', left: 10, right: 10, background: C.surface2, border: `1px solid ${C.border}`, borderRadius: 9, padding: 5, boxShadow: '0 10px 30px rgba(0,0,0,0.45)', zIndex: 90 }}
+          >
+            <button
+              role="menuitem"
+              onClick={() => {
+                setProfileOpen(false);
+                const rect = profileRef.current?.getBoundingClientRect();
+                if (rect) setNotificationsAnchor(rect.bottom);
+                setNotificationsOpen(true);
+              }}
+              style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 9, textAlign: 'left', padding: '8px 10px', borderRadius: 6, border: 'none', background: 'transparent', color: C.fgDim, cursor: 'pointer', fontSize: 12.5 }}
+              onMouseEnter={(e) => (e.currentTarget.style.background = alpha(C.border, 50))}
+              onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+            >
+              <Bell size={13} strokeWidth={1.8} />
+              <span style={{ flex: 1 }}>Notifications</span>
+              {unreadCount > 0 && (
+                <span
+                  aria-label={`${unreadCount} unread notifications`}
+                  style={{ minWidth: 16, height: 16, borderRadius: 999, background: C.danger, color: '#fff', fontSize: 9.5, fontWeight: 700, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '0 4px', fontFamily: 'var(--font-mono)' }}
+                >
+                  {unreadCount > 9 ? '9+' : unreadCount}
+                </span>
+              )}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Quick actions — [SEPYANT 2.3] navigation only. "New chat" returns the
+          main area to the clean conversation screen; "New project" swaps the
+          main screen for the minimal creation form at /projects/new. No
+          project-name inputs ever render inside the sidebar. */}
+      <div style={{ padding: '2px 10px 10px' }}>
+        <div style={{ display: 'flex', gap: 6 }}>
           <button
-            onClick={() => setCreating(true)}
-            style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 8, padding: '7px 10px', borderRadius: 6, border: `1px solid ${C.border}`, background: 'transparent', color: C.fgDim, cursor: 'pointer', fontSize: 13, whiteSpace: 'nowrap' }}
+            onClick={handleNewChat}
+            title="Start a new chat on the welcome screen"
+            style={{ flex: 1.15, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '7px 8px', borderRadius: 6, border: 'none', background: C.accent, color: '#fff', cursor: 'pointer', fontSize: 12.5, fontWeight: 600, whiteSpace: 'nowrap' }}
+            onMouseEnter={(e) => (e.currentTarget.style.background = alpha(C.accent, 86))}
+            onMouseLeave={(e) => (e.currentTarget.style.background = C.accent)}
+          >
+            <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+            New chat
+          </button>
+          <button
+            onClick={() => router.push('/projects/new')}
+            title="Create a project — opens the creation form in the main area"
+            style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, padding: '7px 8px', borderRadius: 6, border: `1px solid ${C.border}`, background: 'transparent', color: C.fgDim, cursor: 'pointer', fontSize: 12.5, whiteSpace: 'nowrap' }}
             onMouseEnter={(e) => (e.currentTarget.style.background = C.surface2)}
             onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
           >
-            <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+            <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
               <path d="M12 5v14M5 12h14" />
             </svg>
             New project
           </button>
-        )}
-      </div>
-
-      {/* [SEPYANT 2.0] scrollable middle: 2.0 navigation + project list */}
-      <div style={{ flex: 1, overflowY: 'auto', padding: '0 6px 8px', minHeight: 0 }}>
-        {NAV_SECTIONS.map((section) => (
-          <div key={section.label} style={{ marginBottom: 6 }}>
-            <div style={{ fontSize: 10, fontWeight: 600, letterSpacing: '0.07em', color: C.fgMuted, textTransform: 'uppercase', padding: '10px 8px 4px', fontFamily: 'var(--font-mono)' }}>
-              {section.label}
-            </div>
-            {section.items.map(({ key, label, href, Icon }) => {
-              const active = activeView === key;
-              return (
-                <button
-                  key={key}
-                  onClick={() => router.push(href)}
-                  aria-current={active ? 'page' : undefined}
-                  title={label}
-                  style={navBtnStyle(active)}
-                  onMouseEnter={(e) => {
-                    if (!active) e.currentTarget.style.background = C.surface2;
-                  }}
-                  onMouseLeave={(e) => {
-                    if (!active) e.currentTarget.style.background = 'transparent';
-                  }}
-                >
-                  <Icon size={14} style={{ flexShrink: 0 }} strokeWidth={2} />
-                  <span style={{ overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{label}</span>
-                </button>
-              );
-            })}
-          </div>
-        ))}
-
-        <div style={{ fontSize: 10, fontWeight: 600, letterSpacing: '0.07em', color: C.fgMuted, textTransform: 'uppercase', padding: '10px 8px 4px', fontFamily: 'var(--font-mono)' }}>
-          Your projects
         </div>
-        {projects.map((p) => (
-          <button
-            key={p.id}
-            onClick={() => router.push(`/projects/${p.id}`)}
-            title={p.name}
-            style={{
-              width: '100%',
-              textAlign: 'left',
-              padding: '6.5px 10px',
-              borderRadius: 6,
-              border: 'none',
-              background: currentProjectId === p.id ? C.surface2 : 'transparent',
-              color: currentProjectId === p.id ? C.fg : C.fgDim,
-              cursor: 'pointer',
-              fontSize: 12,
-              display: 'block',
-              overflow: 'hidden',
-              whiteSpace: 'nowrap',
-              textOverflow: 'ellipsis',
-            }}
-            onMouseEnter={(e) => {
-              if (currentProjectId !== p.id) e.currentTarget.style.background = alpha(C.surface2, 50);
-            }}
-            onMouseLeave={(e) => {
-              if (currentProjectId !== p.id) e.currentTarget.style.background = 'transparent';
-            }}
-          >
-            {p.name}
-          </button>
-        ))}
-        {projects.length === 0 && (
-          <div style={{ padding: '6px 10px', fontSize: 11.5, color: C.fgMuted, lineHeight: 1.5 }}>No projects yet — create your first one above.</div>
-        )}
       </div>
 
+      {/* [SEPYANT 2.3] Scrollable navigation area: nested project tree and
+          standalone chats first (the primary surfaces per the brief), then
+          the collapsible link groups (Workspace / QA library / Collaborate). */}
+      <div style={{ flex: 1, overflowY: 'auto', padding: '0 6px 8px', minHeight: 0 }}>
+        {/* PROJECTS — nested tree. Each project expands to its conversations;
+            archived projects are hidden here (restore from the All-projects
+            overview at /projects/all). */}
+        {(() => {
+          const expanded = groups[PROJECTS_GROUP_ID] ?? DEFAULT_GROUPS[PROJECTS_GROUP_ID];
+          const hasActive = activeView === 'project' && !!currentProjectId;
+          return (
+            <div style={{ marginBottom: 4, marginTop: 4 }}>
+              <button
+                onClick={() => toggleGroup(PROJECTS_GROUP_ID)}
+                aria-expanded={expanded}
+                title={expanded ? 'Collapse projects' : 'Expand projects'}
+                style={groupHeaderStyle}
+                onMouseEnter={(e) => (e.currentTarget.style.color = C.fgDim)}
+                onMouseLeave={(e) => (e.currentTarget.style.color = C.fgMuted)}
+              >
+                <span style={{ fontSize: 10, fontWeight: 600, letterSpacing: '0.07em', color: 'inherit', textTransform: 'uppercase', fontFamily: 'var(--font-mono)' }}>Projects</span>
+                <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9.5, color: C.fgMuted, opacity: 0.8 }}>{activeProjects.length}</span>
+                {archivedProjectCount > 0 && (
+                  <span
+                    title={`${archivedProjectCount} archived project${archivedProjectCount === 1 ? '' : 's'} — restore from the Projects page`}
+                    style={{ fontFamily: 'var(--font-mono)', fontSize: 9, color: C.fgMuted, border: `1px solid ${C.border}`, borderRadius: 999, padding: '0 5px' }}
+                  >
+                    {archivedProjectCount} archived
+                  </span>
+                )}
+                {hasActive && !expanded ? (
+                  <span aria-hidden="true" className="animate-pulse-dot" style={{ width: 5, height: 5, borderRadius: '50%', background: C.accent, flexShrink: 0 }} />
+                ) : null}
+                <ChevronDown
+                  size={12}
+                  style={{ marginLeft: 'auto', color: C.fgMuted, transform: expanded ? 'none' : 'rotate(-90deg)', transition: 'transform 140ms ease' }}
+                  aria-hidden="true"
+                />
+              </button>
+              {expanded ? (
+                <div className="sb-expand" style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                  {activeProjects.map((p) => (
+                    <ProjectRow key={p.id} p={p} />
+                  ))}
+                  {activeProjects.length === 0 && (
+                    <div style={{ padding: '6px 10px', fontSize: 11.5, color: C.fgMuted, lineHeight: 1.5 }}>No projects yet — use New project above.</div>
+                  )}
+                </div>
+              ) : null}
+            </div>
+          );
+        })()}
+
+        {/* CHATS — standalone conversations. They stay out of every project
+            unless explicitly moved via the row menu. */}
+        {(() => {
+          const expanded = groups[CHATS_GROUP_ID] ?? DEFAULT_GROUPS[CHATS_GROUP_ID];
+          const hasActive = activeView === 'conversations' && !!pathname && pathname.startsWith('/conversations');
+          return (
+            <div style={{ marginBottom: 6 }}>
+              <button
+                onClick={() => toggleGroup(CHATS_GROUP_ID)}
+                aria-expanded={expanded}
+                title={expanded ? 'Collapse chats' : 'Expand chats'}
+                style={groupHeaderStyle}
+                onMouseEnter={(e) => (e.currentTarget.style.color = C.fgDim)}
+                onMouseLeave={(e) => (e.currentTarget.style.color = C.fgMuted)}
+              >
+                <span style={{ fontSize: 10, fontWeight: 600, letterSpacing: '0.07em', color: 'inherit', textTransform: 'uppercase', fontFamily: 'var(--font-mono)' }}>Chats</span>
+                <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9.5, color: C.fgMuted, opacity: 0.8 }}>{standaloneChats.length}</span>
+                {hasActive && !expanded ? (
+                  <span aria-hidden="true" className="animate-pulse-dot" style={{ width: 5, height: 5, borderRadius: '50%', background: C.accent, flexShrink: 0 }} />
+                ) : null}
+                <ChevronDown
+                  size={12}
+                  style={{ marginLeft: 'auto', color: C.fgMuted, transform: expanded ? 'none' : 'rotate(-90deg)', transition: 'transform 140ms ease' }}
+                  aria-hidden="true"
+                />
+              </button>
+              {expanded ? (
+                <div className="sb-expand" style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                  {standaloneChats.map((c) => (
+                    <div key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 2, paddingLeft: 8 }}>
+                      <button
+                        onClick={() => router.push(`/conversations/${c.id}`)}
+                        title={c.locked ? `${c.title} (locked — read-only)` : c.title}
+                        style={{
+                          flex: 1,
+                          minWidth: 0,
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          padding: '5px 8px',
+                          borderRadius: 6,
+                          border: 'none',
+                          background: 'transparent',
+                          color: C.fgDim,
+                          cursor: 'pointer',
+                          fontSize: 11.5,
+                          textAlign: 'left',
+                        }}
+                        onMouseEnter={(e) => (e.currentTarget.style.background = alpha(C.surface2, 50))}
+                        onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+                      >
+                        <MessageSquare size={11} style={{ flexShrink: 0, opacity: 0.75 }} />
+                        <span style={{ overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', flex: 1 }}>{c.title}</span>
+                        {c.pinned && <Pin size={9} color={C.warning} aria-label="Pinned" />}
+                        {c.locked && <Lock size={9} color={C.warning} aria-label="Locked (read-only)" />}
+                      </button>
+                      <ConversationMenu conversation={c} projects={projects} align="right" />
+                    </div>
+                  ))}
+                  {standaloneChats.length === 0 && (
+                    <div style={{ padding: '6px 10px', fontSize: 11.5, color: C.fgMuted, lineHeight: 1.5 }}>No chats yet — use New chat.</div>
+                  )}
+                </div>
+              ) : null}
+            </div>
+          );
+        })()}
+
+        {/* Collapsible link groups — Workspace / QA library / Collaborate.
+            Folded by default so the rail reads calm; a folded group with an
+            active destination shows a pulsing dot so nothing gets lost. */}
+        {NAV_GROUPS.map((group) => {
+          const expanded = groups[group.id] ?? DEFAULT_GROUPS[group.id];
+          const hasActive = groupContainsActive(group);
+          return (
+            <div key={group.id} style={{ marginBottom: 2 }}>
+              <button
+                onClick={() => toggleGroup(group.id)}
+                aria-expanded={expanded}
+                title={expanded ? `Collapse ${group.label}` : `Expand ${group.label}`}
+                style={groupHeaderStyle}
+                onMouseEnter={(e) => (e.currentTarget.style.color = C.fgDim)}
+                onMouseLeave={(e) => (e.currentTarget.style.color = C.fgMuted)}
+              >
+                <span style={{ fontSize: 10, fontWeight: 600, letterSpacing: '0.07em', color: 'inherit', textTransform: 'uppercase', fontFamily: 'var(--font-mono)' }}>{group.label}</span>
+                {hasActive && !expanded ? (
+                  <span aria-hidden="true" className="animate-pulse-dot" style={{ width: 5, height: 5, borderRadius: '50%', background: C.accent, flexShrink: 0 }} />
+                ) : null}
+                <ChevronDown
+                  size={12}
+                  style={{ marginLeft: 'auto', color: C.fgMuted, transform: expanded ? 'none' : 'rotate(-90deg)', transition: 'transform 140ms ease' }}
+                  aria-hidden="true"
+                />
+              </button>
+              {expanded ? (
+                <div className="sb-expand" style={{ display: 'flex', flexDirection: 'column', gap: 1, paddingBottom: 4 }}>
+                  {group.items.map(({ key, label, href, Icon }) => {
+                    const active = activeView === key;
+                    return (
+                      <button
+                        key={key}
+                        onClick={() => router.push(href)}
+                        aria-current={active ? 'page' : undefined}
+                        title={label}
+                        style={navBtnStyle(active)}
+                        onMouseEnter={(e) => {
+                          if (!active) e.currentTarget.style.background = C.surface2;
+                        }}
+                        onMouseLeave={(e) => {
+                          if (!active) e.currentTarget.style.background = 'transparent';
+                        }}
+                      >
+                        <Icon size={14} style={{ flexShrink: 0 }} strokeWidth={2} />
+                        <span style={{ overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Bottom — Search + Settings. Settings navigates to the existing
+          /settings page (single entry point at the sidebar bottom); theme
+          selection lives in Settings → General → Appearance; notifications
+          open from the profile menu. */}
       <div style={{ borderTop: `1px solid ${C.border}`, padding: '8px 8px' }}>
-        {/* [SEPYANT 2.0] command palette trigger + global Ctrl/Cmd+K */}
         <button
           onClick={() => setPaletteOpen(true)}
           aria-label="Open command palette"
@@ -352,64 +750,9 @@ export default function AppSidebar({
           </kbd>
         </button>
 
-        {/* [SEPYANT 2.0] notifications bell with unread badge */}
-        <div style={{ position: 'relative' }} ref={bellRef}>
-          <button
-            onClick={() => {
-              const rect = bellRef.current?.getBoundingClientRect();
-              if (rect) setNotificationsAnchor(rect.top);
-              setNotificationsOpen((o) => !o);
-            }}
-            aria-label={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : 'Notifications'}
-            aria-expanded={notificationsOpen}
-            style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 9, padding: '7px 10px', borderRadius: 6, border: 'none', background: notificationsOpen ? C.surface2 : 'transparent', color: C.fgDim, cursor: 'pointer', fontSize: 13 }}
-            onMouseEnter={(e) => (e.currentTarget.style.background = C.surface2)}
-            onMouseLeave={(e) => {
-              if (!notificationsOpen) e.currentTarget.style.background = 'transparent';
-            }}
-          >
-            <span style={{ position: 'relative', display: 'flex' }}>
-              <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
-                <path d="M18 8a6 6 0 10-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
-                <path d="M13.7 21a2 2 0 01-3.4 0" />
-              </svg>
-              {unreadCount > 0 && (
-                <span
-                  aria-hidden="true"
-                  style={{ position: 'absolute', top: -4, right: -5, minWidth: 13, height: 13, borderRadius: 999, background: C.danger, color: '#fff', fontSize: 8.5, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 3px', fontFamily: 'var(--font-mono)' }}
-                >
-                  {unreadCount > 9 ? '9+' : unreadCount}
-                </span>
-              )}
-            </span>
-            <span>Notifications</span>
-          </button>
-          {notificationsOpen && <NotificationsPopover onClose={() => setNotificationsOpen(false)} anchorTop={notificationsAnchor} />}
-        </div>
-
         <button
-          onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-          title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-          aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-          style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 9, padding: '7px 10px', borderRadius: 6, border: 'none', background: 'transparent', color: C.fgDim, cursor: 'pointer', fontSize: 13 }}
-          onMouseEnter={(e) => (e.currentTarget.style.background = C.surface2)}
-          onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
-        >
-          {theme === 'dark' ? (
-            <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="12" cy="12" r="4" />
-              <path d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4l1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4m11.4-11.4l1.4-1.4" />
-            </svg>
-          ) : (
-            <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
-              <path d="M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z" />
-            </svg>
-          )}
-          <span>{theme === 'dark' ? 'Light theme' : 'Dark theme'}</span>
-        </button>
-
-        <button
-          onClick={() => setSettingsOpen(true)}
+          onClick={() => router.push('/settings')}
+          aria-label="Open settings"
           style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 9, padding: '7px 10px', borderRadius: 6, border: 'none', background: 'transparent', color: C.fgDim, cursor: 'pointer', fontSize: 13 }}
           onMouseEnter={(e) => (e.currentTarget.style.background = C.surface2)}
           onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
@@ -417,55 +760,12 @@ export default function AppSidebar({
           <SettingsIcon size={14} strokeWidth={1.7} />
           Settings
         </button>
-        <div style={{ position: 'relative' }}>
-          <button
-            onClick={() => setProfileOpen((o) => !o)}
-            style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 9, padding: '7px 10px', borderRadius: 6, border: 'none', background: profileOpen ? C.surface2 : 'transparent', color: C.fgDim, cursor: 'pointer', overflow: 'hidden' }}
-            onMouseEnter={(e) => (e.currentTarget.style.background = C.surface2)}
-            onMouseLeave={(e) => {
-              if (!profileOpen) e.currentTarget.style.background = 'transparent';
-            }}
-          >
-            <div
-              style={{
-                width: 22,
-                height: 22,
-                borderRadius: '50%',
-                background: `linear-gradient(135deg, ${C.accent}, #7c3aed)`,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontSize: 10,
-                fontWeight: 700,
-                color: '#fff',
-                flexShrink: 0,
-              }}
-            >
-              {userEmail.charAt(0).toUpperCase()}
-            </div>
-            <div style={{ textAlign: 'left', overflow: 'hidden' }}>
-              <div style={{ fontSize: 12, color: C.fg, fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{userEmail}</div>
-            </div>
-          </button>
-          {profileOpen && (
-            <div style={{ position: 'absolute', bottom: '100%', left: 6, right: 6, background: C.surface2, border: `1px solid ${C.border}`, borderRadius: 8, padding: 6, marginBottom: 4, boxShadow: '0 8px 24px rgba(0,0,0,0.4)' }}>
-              <button
-                onClick={() => {
-                  setProfileOpen(false);
-                  setSettingsOpen(true);
-                }}
-                style={{ width: '100%', textAlign: 'left', padding: '7px 10px', borderRadius: 5, border: 'none', background: 'transparent', color: C.fgDim, cursor: 'pointer', fontSize: 12, display: 'block' }}
-                onMouseEnter={(e) => (e.currentTarget.style.background = alpha(C.border, 50))}
-                onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
-              >
-                Settings
-              </button>
-            </div>
-          )}
-        </div>
       </div>
 
-      {settingsOpen && <SettingsModal userEmail={userEmail} onClose={() => setSettingsOpen(false)} />}
+      {notificationsOpen && (
+        <NotificationsPopover openDown anchorTop={notificationsAnchor} onClose={() => setNotificationsOpen(false)} />
+      )}
+
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} projects={projects} />
       <ToastHost />
     </div>

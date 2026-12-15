@@ -15,8 +15,8 @@
 // single request. Demo honesty is enforced in copy throughout.
 // ============================================================================
 
-import { useRef, useState } from 'react';
-import { Loader2, Maximize2, Minimize2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { History, Loader2, Lock, Maximize2, MessageSquarePlus, Minimize2, PanelLeftClose, Pin } from 'lucide-react';
 import { C, alpha } from '@/lib/theme';
 import { IBtn } from './primitives';
 import ResourceBar from './composer/ResourceBar';
@@ -26,6 +26,18 @@ import { FRAMEWORKS, type FrameworkId, type ScriptLang } from '@/lib/qa-mock/aut
 import { OUTPUT_TYPES, type GeneratedOutput, type OutputTypeId } from '@/lib/qa-mock/generation';
 import type { ComposerAttachment, ProjectResource } from '@/lib/qa-mock/resources';
 import type { ChatMode, Msg } from './types';
+import type { Conversation } from '@/lib/qa-mock/conversations';
+import { ConversationMenu } from '@/components/conversations/ConversationManage';
+import { Chip } from '@/components/shell/bits';
+import { relTime } from '@/lib/mock-store';
+import { CURRENT_AI_SETUP } from '@/lib/ai/model-info';
+
+/** Pretty display label for the configured default model (composer pill). */
+function modelDisplayLabel(): string {
+  const raw = CURRENT_AI_SETUP.model.split('/')[1] || CURRENT_AI_SETUP.model;
+  const base = raw.replace(/:free$/i, '').replace(/-/g, ' ');
+  return base.charAt(0).toUpperCase() + base.slice(1);
+}
 
 // Quick prompts set the matching mode explicitly instead of relying on the
 // old keyword-sniffing router.
@@ -63,6 +75,18 @@ export default function ChatPanel({
   onRegenerateOutput,
   onRefineOutput,
   onSaveOutputToProject,
+  // [SEPYANT 2.2] project conversation management — when a conversation is
+  // active the panel renders that conversation (reopened history) instead of
+  // the session chat; sending appends to the conversation in the mock store.
+  conversation = null,
+  onSendToConversation,
+  onNewConversation,
+  onExitConversation,
+  historyConversations = [],
+  historyProjects = [],
+  onSelectConversation,
+  historySignal = 0,
+  projectLocked = false,
 }: {
   messages: Msg[];
   streaming: boolean;
@@ -75,6 +99,15 @@ export default function ChatPanel({
   onRegenerateOutput?: (messageIndex: number) => void;
   onRefineOutput?: (messageIndex: number, instructions: string) => void;
   onSaveOutputToProject?: (messageIndex: number) => string | null | void;
+  conversation?: Conversation | null;
+  onSendToConversation?: (payload: { text: string; attachments: { name: string; kind: 'file' | 'url' }[]; resourceIds: string[] }) => void;
+  onNewConversation?: () => void;
+  onExitConversation?: () => void;
+  historyConversations?: Conversation[];
+  historyProjects?: { id: string; name: string }[];
+  onSelectConversation?: (id: string) => void;
+  historySignal?: number;
+  projectLocked?: boolean;
 }) {
   const [input, setInput] = useState('');
   const [mode, setMode] = useState<ChatMode>('ask');
@@ -85,15 +118,49 @@ export default function ChatPanel({
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [resourceIds, setResourceIds] = useState<string[]>([]);
   const [dragOver, setDragOver] = useState(false);
+  // [SEPYANT 2.2] project chat history panel
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyQuery, setHistoryQuery] = useState('');
   const bottomRef = useRef<HTMLDivElement>(null);
+
+  // A bumped historySignal (e.g. from the workspace nav "Chat history") opens
+  // the panel — React-approved "adjust state when a prop changes" render
+  // pattern instead of setState inside an effect.
+  const [prevSignal, setPrevSignal] = useState(historySignal);
+  if (prevSignal !== historySignal) {
+    setPrevSignal(historySignal);
+    if (historySignal > 0 && !historyOpen) setHistoryOpen(true);
+  }
+
+  const convActive = !!conversation;
+  const readOnly = projectLocked || (conversation?.locked ?? false);
+  const filteredHistory = historyConversations.filter((c) => {
+    const q = historyQuery.trim().toLowerCase();
+    return !q || c.title.toLowerCase().includes(q) || c.messages.some((m) => m.content.toLowerCase().includes(q));
+  });
 
   const chosenOutput = OUTPUT_TYPES.find((o) => o.id === outputType)!;
   const framework = FRAMEWORKS.find((f) => f.id === frameworkId)!;
   const uploading = attachments.some((a) => a.kind === 'file' && a.status === 'uploading');
   const hasContext = attachments.some((a) => a.status !== 'error') || resourceIds.length > 0;
-  const canSend = !streaming && !uploading && (input.trim().length > 0 || (mode === 'generate' && !chosenOutput.usesEndpoint && hasContext));
+  const canSend = !readOnly && !streaming && !uploading && (input.trim().length > 0 || (!convActive && mode === 'generate' && !chosenOutput.usesEndpoint && hasContext));
 
   function send() {
+    if (readOnly) return;
+    if (convActive && onSendToConversation) {
+      onSendToConversation({
+        text: input.trim(),
+        attachments: attachments
+          .filter((a) => a.status !== 'error')
+          .map((a) => (a.kind === 'file' ? { name: a.name, kind: 'file' as const } : { name: a.name, kind: 'url' as const })),
+        resourceIds: [...resourceIds],
+      });
+      setInput('');
+      setAttachments([]);
+      setResourceIds([]);
+      setExpanded(false);
+      return;
+    }
     if (!canSend) return;
     onSend({
       text: input.trim(),
@@ -182,10 +249,89 @@ export default function ChatPanel({
 
       <div style={{ padding: '14px 16px', borderBottom: `1px solid ${C.border}`, display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
         <span style={{ color: C.ai, fontSize: 13 }}>✦</span>
-        <span style={{ fontSize: 13, fontWeight: 600, color: C.fg }}>Sepyant AI</span>
+        <span style={{ fontSize: 13, fontWeight: 600, color: C.fg, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', flex: 1, minWidth: 0 }}>
+          {convActive ? conversation!.title : 'Sepyant AI'}
+        </span>
+        {convActive && conversation!.locked && <Lock size={11} color={C.warning} aria-label="Conversation locked" />}
+        {convActive && onExitConversation && (
+          <button
+            onClick={onExitConversation}
+            title="Back to the workspace session chat"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 10.5, color: C.fgMuted, background: 'transparent', border: `1px solid ${C.border}`, borderRadius: 5, padding: '2px 7px', cursor: 'pointer', flexShrink: 0 }}
+          >
+            <PanelLeftClose size={10} /> Session
+          </button>
+        )}
+        {onNewConversation && (
+          <IBtn
+            title={projectLocked ? 'Project locked — unlock it from the sidebar menu' : 'New conversation in this project'}
+            onClick={() => {
+              if (!projectLocked && onNewConversation) onNewConversation();
+            }}
+          >
+            <MessageSquarePlus size={13} style={{ opacity: projectLocked ? 0.4 : 1 }} />
+          </IBtn>
+        )}
+        {onSelectConversation && (
+          <IBtn
+            title="Project chat history"
+            aria-label="Toggle project chat history"
+            onClick={() => setHistoryOpen((o) => !o)}
+          >
+            <History size={13} />
+          </IBtn>
+        )}
       </div>
 
+      {/* [SEPYANT 2.2] project chat history — searchable list of this
+          project's conversations; the full three-dot menu comes from the
+          shared ConversationMenu module. */}
+      {historyOpen && onSelectConversation && (
+        <div style={{ borderBottom: `1px solid ${C.border}`, padding: '8px 10px', background: C.surface, flexShrink: 0, maxHeight: 280, overflowY: 'auto' }}>
+          <input
+            type="search"
+            value={historyQuery}
+            onChange={(e) => setHistoryQuery(e.target.value)}
+            placeholder="Search this project's conversations…"
+            aria-label="Search project conversations"
+            style={{ width: '100%', padding: '6px 9px', borderRadius: 6, border: `1px solid ${C.border}`, background: C.surface2, color: C.fg, fontSize: 11.5, outline: 'none', boxSizing: 'border-box', marginBottom: 6 }}
+          />
+          {filteredHistory.length === 0 ? (
+            <div style={{ fontSize: 11, color: C.fgMuted, padding: '6px 2px' }}>
+              {historyConversations.length === 0 ? 'No conversations in this project yet — create one with the + button.' : 'No conversations match your search.'}
+            </div>
+          ) : (
+            filteredHistory.map((c) => (
+              <div key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 4, borderRadius: 6, background: conversation?.id === c.id ? C.surface2 : 'transparent', padding: '3px 4px' }}>
+                <button
+                  onClick={() => {
+                    onSelectConversation(c.id);
+                    setHistoryOpen(false);
+                  }}
+                  style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 6, background: 'none', border: 'none', color: C.fgDim, cursor: 'pointer', fontSize: 11.5, textAlign: 'left', padding: '3px 4px' }}
+                >
+                  <span style={{ overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', flex: 1 }}>
+                    {c.pinned && <Pin size={10} color={C.warning} aria-label="Pinned" />} {c.title}
+                  </span>
+                  {c.locked && <Lock size={10} color={C.warning} aria-label="Locked" />}
+                  <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9.5, color: C.fgMuted, flexShrink: 0 }} suppressHydrationWarning>
+                    {relTime(c.updatedAt)}
+                  </span>
+                </button>
+                <ConversationMenu conversation={c} projects={historyProjects} align="right" />
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
       <div style={{ flex: 1, overflowY: 'auto', padding: '16px 14px', display: 'flex', flexDirection: 'column', gap: 18 }}>
+        {/* [SEPYANT 2.2] conversation view — the reopened conversation renders
+            its persisted messages; the session chat below stays untouched. */}
+        {convActive ? (
+          <ConversationMessages conversation={conversation} demoUser={demoUser} />
+        ) : (
+          <>
         {messages.length === 0 && (
           <div style={{ fontSize: 12, color: C.fgMuted, lineHeight: 1.6, padding: '8px 2px' }}>
             <strong style={{ color: C.fgDim }}>Generate</strong> turns a requirement into QA output — pick the output type below, optionally attach files, add URLs or reuse
@@ -244,6 +390,8 @@ export default function ChatPanel({
             )}
           </div>
         ))}
+        </>
+        )}
         {streaming && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
             <div style={{ display: 'flex', gap: 5 }}>
@@ -264,24 +412,35 @@ export default function ChatPanel({
         <div ref={bottomRef} />
       </div>
 
-      <div style={{ padding: '6px 14px 0', display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-        {QUICK_PROMPTS.map((p) => (
-          <button
-            key={p.text}
-            onClick={() => {
-              setMode(p.mode);
-              setInput(p.text);
-            }}
-            style={{ fontSize: 11, padding: '3px 9px', borderRadius: 4, border: `1px solid ${C.border}`, background: C.surface2, color: C.fgDim, cursor: 'pointer' }}
-          >
-            {p.text}
-          </button>
-        ))}
-      </div>
+      {!convActive && (
+        <div style={{ padding: '6px 14px 0', display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+          {QUICK_PROMPTS.map((p) => (
+            <button
+              key={p.text}
+              onClick={() => {
+                setMode(p.mode);
+                setInput(p.text);
+              }}
+              style={{ fontSize: 11, padding: '3px 9px', borderRadius: 4, border: `1px solid ${C.border}`, background: C.surface2, color: C.fgDim, cursor: 'pointer' }}
+            >
+              {p.text}
+            </button>
+          ))}
+        </div>
+      )}
 
       <div style={{ padding: '10px 14px 14px', display: 'flex', flexDirection: 'column', gap: 8 }}>
-        {/* [PHASE 1] Explicit Ask / Generate choice — replaces keyword-based
-            routing of free-form chat text. */}
+        {readOnly && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: alpha(C.warning, 6), border: `1px solid ${alpha(C.warning, 27)}`, borderRadius: 8, padding: '7px 10px' }}>
+            <Lock size={12} color={C.warning} />
+            <span style={{ fontSize: 11, color: C.warning, flex: 1 }}>
+              {projectLocked ? 'This project is locked — its conversations are read-only until you unlock it from the sidebar menu.' : 'This conversation is locked — read-only until unlocked.'}
+            </span>
+          </div>
+        )}
+        {/* [PHASE 1] Explicit Ask / Generate choice — session chat only.
+            Reopened project conversations are plain simulated chats. */}
+        {!convActive && (
         <div role="radiogroup" aria-label="Chat mode" style={{ display: 'flex', gap: 6 }}>
           {(['ask', 'generate'] as const).map((m) => (
             <button
@@ -320,9 +479,10 @@ export default function ChatPanel({
             </button>
           ))}
         </div>
+        )}
 
         {/* [SEPYANT 2.1] output-type selector for Generate mode */}
-        {mode === 'generate' && (
+        {mode === 'generate' && !convActive && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
             <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
               <label htmlFor="output-type" style={{ fontSize: 10.5, color: C.fgMuted, textTransform: 'uppercase', letterSpacing: '0.06em', fontWeight: 600, fontFamily: 'var(--font-mono)' }}>
@@ -415,10 +575,11 @@ export default function ChatPanel({
                   send();
                 }
               }}
-              placeholder={MODE_HINT[mode]}
-              aria-label={mode === 'ask' ? 'Ask a question' : 'Optional generation instructions'}
+              placeholder={readOnly ? 'Read-only — unlock to send messages' : convActive ? `Reply in “${conversation!.title}”…` : MODE_HINT[mode]}
+              aria-label={convActive ? 'Conversation reply' : mode === 'ask' ? 'Ask a question' : 'Optional generation instructions'}
+              disabled={readOnly}
               rows={expanded ? 12 : 3}
-              style={{ width: '100%', background: 'transparent', border: 'none', outline: 'none', color: C.fg, fontSize: 13, resize: 'none', lineHeight: 1.5, padding: '10px 34px 10px 12px', boxSizing: 'border-box' }}
+              style={{ width: '100%', background: 'transparent', border: 'none', outline: 'none', color: C.fg, fontSize: 13, resize: 'none', lineHeight: 1.5, padding: '10px 34px 10px 12px', boxSizing: 'border-box', opacity: readOnly ? 0.6 : 1 }}
             />
             <div style={{ position: 'absolute', top: 6, right: 6 }}>
               <IBtn title={expanded ? 'Collapse input' : 'Expand input for longer specifications'} onClick={() => setExpanded((v) => !v)}>
@@ -454,17 +615,111 @@ export default function ChatPanel({
                 flexShrink: 0,
               }}
             >
-              {mode === 'generate' && !chosenOutput.usesEndpoint ? 'Generate' : 'Send'}
+              {convActive ? 'Send' : mode === 'generate' && !chosenOutput.usesEndpoint ? 'Generate' : 'Send'}
               <svg width={12} height={12} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
                 <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z" />
               </svg>
             </button>
           </div>
         </div>
-        <div style={{ fontSize: 10, color: C.fgMuted, lineHeight: 1.5 }}>
-          Demo workspace — files and URLs stay in your browser; generation is simulated. Chat history is per session and clears when you reload. Connect the backend for real uploads, URL fetching and AI analysis.
+        {/* [SEPYANT 2.2] compact model indicator — informational only; the
+            central place for provider/model configuration stays in Settings. */}
+        <div style={{ fontSize: 10, color: C.fgMuted, lineHeight: 1.5, display: 'flex', flexDirection: 'column', gap: 5 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <span
+              title={CURRENT_AI_SETUP.statusNote}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 10, fontWeight: 600, color: C.fgDim, background: C.surface2, border: `1px solid ${C.border}`, padding: '2px 8px', borderRadius: 999 }}
+            >
+              <span style={{ color: C.ai }}>✦</span>
+              Default model: {modelDisplayLabel()} · {CURRENT_AI_SETUP.providerLabel}
+            </span>
+            <a
+              href="/settings/gateway"
+              title="Change the model/provider configuration in Settings"
+              style={{ color: C.fgMuted, fontSize: 10, textDecoration: 'underline', textUnderlineOffset: 2 }}
+            >
+              Change in Settings
+            </a>
+          </div>
+          <div>
+            Demo workspace — files and URLs stay in your browser; generation is simulated.{' '}
+            {convActive
+              ? 'Reopened conversations persist in this browser with their full history.'
+              : 'Session chat clears when you reload; project conversations persist in this browser.'}{' '}
+            Connect the backend for real uploads, URL fetching and AI analysis.
+          </div>
         </div>
       </div>
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------
+// [SEPYANT 2.2] Conversation view — renders a reopened project
+// conversation's persisted messages inside the AI panel.
+// ---------------------------------------------------------------------
+function ConversationMessages({ conversation, demoUser }: { conversation: Conversation | null; demoUser: string }) {
+  if (!conversation) return null;
+  if (conversation.messages.length === 0) {
+    return (
+      <div style={{ fontSize: 12, color: C.fgMuted, lineHeight: 1.6, padding: '8px 2px' }}>
+        Reopened <strong style={{ color: C.fgDim }}>{conversation.title}</strong> — its history is intact. Continue the thread below; replies are simulated locally.
+      </div>
+    );
+  }
+  return (
+    <>
+      {conversation.messages.map((msg) => {
+        const isUser = msg.role === 'user';
+        return (
+          <div key={msg.id} style={{ display: 'flex', flexDirection: 'column', gap: 5, alignItems: isUser ? 'flex-end' : 'flex-start', minWidth: 0, width: '100%' }}>
+            {!isUser && (
+              <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+                <span style={{ fontSize: 10, color: C.ai }}>✦</span>
+                <span style={{ fontSize: 11, color: C.fgMuted }}>AI</span>
+              </div>
+            )}
+            <div
+              style={{
+                maxWidth: '90%',
+                fontSize: 13,
+                lineHeight: 1.6,
+                padding: '9px 12px',
+                borderRadius: isUser ? '10px 10px 3px 10px' : '3px 10px 10px 10px',
+                background: isUser ? C.accent : C.surface2,
+                color: isUser ? '#fff' : C.fg,
+                border: isUser ? 'none' : `1px solid ${C.border}`,
+              }}
+            >
+              {msg.content.split('\n').map((line, li) => (
+                <span key={li} style={{ display: 'block' }}>
+                  {line.split(/(\*\*[^*]+\*\*)/).map((part, pi) =>
+                    part.startsWith('**') && part.endsWith('**') ? <strong key={pi}>{part.slice(2, -2)}</strong> : <span key={pi}>{part}</span>
+                  )}
+                </span>
+              ))}
+            </div>
+            {msg.meta && <Chip color={C.ai}>{msg.meta}</Chip>}
+            {((msg.attachments?.length || 0) > 0 || (msg.resourceNames?.length || 0) > 0) && (
+              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', justifyContent: isUser ? 'flex-end' : 'flex-start', maxWidth: '90%' }}>
+                {(msg.resourceNames || []).map((n, k) => (
+                  <span key={`r${k}`} title={`Project resource reused as context (opened by ${demoUser})`} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 10, padding: '2px 7px', borderRadius: 999, background: alpha(C.ai, 7), border: `1px solid ${alpha(C.ai, 27)}`, color: C.fgDim, maxWidth: 220 }}>
+                    <Bookmark size={9} color={C.ai} /> <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{n}</span>
+                  </span>
+                ))}
+                {(msg.attachments || []).map((a, k) => (
+                  <span key={`a${k}`} title={a.kind === 'url' ? 'URL context — not fetched in this demo' : 'File context — not analysed in this demo'} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 10, padding: '2px 7px', borderRadius: 999, background: C.surface2, border: `1px solid ${C.border}`, color: C.fgDim, maxWidth: 220 }}>
+                    {a.kind === 'url' ? <Link2 size={9} /> : <FileText size={9} />} <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.name}</span>
+                  </span>
+                ))}
+              </div>
+            )}
+            <span suppressHydrationWarning style={{ fontSize: 9.5, color: C.fgMuted }}>
+              {relTime(msg.at)}
+            </span>
+          </div>
+        );
+      })}
+    </>
   );
 }

@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useCallback, useEffect, useMemo } from 'react';
-import { FolderOpen } from 'lucide-react';
+import { ClipboardList, FolderOpen, History, LayoutDashboard, Lock, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { C, alpha } from '@/lib/theme';
 import AppSidebar from '@/components/workspace/AppSidebar';
 import IDEPanel from '@/components/workspace/IDEPanel';
@@ -9,10 +9,17 @@ import ChatPanel, { type ComposerPayload } from '@/components/workspace/ChatPane
 import ResourcesDrawer from '@/components/workspace/ResourcesDrawer';
 import { Divider } from '@/components/workspace/primitives';
 import { toast } from '@/components/shell/Toast';
-import { uid, useMockStore } from '@/lib/mock-store';
+import { readMock, uid, useMockStore } from '@/lib/mock-store';
 import { RESOURCES_KEY, RESOURCES_SEED, resourcesSeedFor, type ProjectResource } from '@/lib/qa-mock/resources';
 import { generateMockOutput, OUTPUT_TYPES, type GeneratedOutput } from '@/lib/qa-mock/generation';
 import { DOCUMENTS_KEY, DOCUMENTS_SEED, type DocType, type QaDocument } from '@/lib/qa-mock/documents';
+import {
+  CONVERSATIONS_KEY,
+  CONVERSATIONS_SEED,
+  conversationBelongsToProject,
+  mockReply,
+  type Conversation,
+} from '@/lib/qa-mock/conversations';
 import type { Artifact, Msg, TC, PlanItem, ChatMode } from '@/components/workspace/types';
 
 type RawTestCase = {
@@ -258,13 +265,21 @@ function buildInitialState(testPlans: RawTestPlan[]) {
   return { artifacts, messages, nextCaseNumber: caseNumber };
 }
 
+export type WorkspaceProject = {
+  id: string;
+  name: string;
+  description?: string | null;
+  archived?: boolean;
+  locked?: boolean;
+};
+
 export default function Workspace({
   project,
   allProjects,
   initialTestPlans,
   userEmail,
 }: {
-  project: { id: string; name: string };
+  project: WorkspaceProject;
   allProjects: { id: string; name: string }[];
   initialTestPlans: RawTestPlan[];
   userEmail: string;
@@ -285,6 +300,28 @@ export default function Workspace({
   // [SEPYANT 2.1] QA library store — "Save to project" files generated outputs here.
   const [docs, setDocs] = useMockStore<QaDocument[]>(DOCUMENTS_KEY, DOCUMENTS_SEED);
   const projectResources = useMemo<ProjectResource[]>(() => resourceMap[project.id] || resourcesSeedFor(project.id) || [], [resourceMap, project.id]);
+  // [SEPYANT 2.2] project conversations — the AI panel can reopen any of
+  // them with full history; new conversations created here nest under this
+  // project in the sidebar and on /conversations.
+  const [conversations, setConversations] = useMockStore<Conversation[]>(CONVERSATIONS_KEY, CONVERSATIONS_SEED);
+  const [activeConvId, setActiveConvId] = useState<string | null>(null);
+  const [historySignal, setHistorySignal] = useState(0);
+  // [SEPYANT 2.2] central work-area section: overview | artifacts
+  const [section, setSection] = useState<'overview' | 'artifacts'>('artifacts');
+  const [navCollapsed, setNavCollapsed] = useState(false);
+  const projectLocked = project.locked === true;
+  const knownProjectIds = useMemo(() => new Set(allProjects.map((p) => p.id)), [allProjects]);
+  const projectConversations = useMemo(
+    () =>
+      conversations
+        .filter((c) => conversationBelongsToProject(c, project, knownProjectIds) && !c.archived)
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    [conversations, project, knownProjectIds]
+  );
+  const activeConv = useMemo(
+    () => (activeConvId ? conversations.find((c) => c.id === activeConvId) || null : null),
+    [conversations, activeConvId]
+  );
   // [FRONTEND-FIRST FIX] Responsive defaults. SSR renders the original desktop
   // state; a client-only effect then adapts to small screens so the fixed-width
   // panes can't squeeze the IDE panel out of view on mobile/tablet.
@@ -293,16 +330,37 @@ export default function Workspace({
   //  - >=1024px: original 3-pane desktop layout, byte-for-byte unchanged
   const [isMobile, setIsMobile] = useState(false);
   const [chatVisible, setChatVisible] = useState(true);
+  // Environment detection runs AFTER hydration on purpose: adjusting during
+  // the hydration render would mismatch the server HTML (the server always
+  // renders the desktop 3-pane layout). The targeted disable covers the
+  // post-hydration one-shot state adjustment.
   useEffect(() => {
     const vw = window.innerWidth;
+    if (vw >= 1024) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot post-hydration env detection (must not run during hydration render; server HTML shows the desktop layout)
+    setSidebarVisible(false);
     if (vw < 768) {
       setIsMobile(true);
-      setSidebarVisible(false);
       setChatVisible(false);
-    } else if (vw < 1024) {
-      setSidebarVisible(false);
+    } else {
       setChatW(Math.min(340, Math.max(280, vw - 480)));
     }
+  }, []);
+
+  // [SEPYANT 2.3] ?chat=<conversationId> deep link — used right after project
+  // creation ("Create project" opens the workspace with the first conversation
+  // already active in the AI panel) and preserved on refresh, so reopening the
+  // URL restores the same conversation with its full history. Applied once
+  // after hydration: the URL is read client-side only, so the server-rendered
+  // markup stays identical (same pattern as the responsive detection above).
+  useEffect(() => {
+    const chatId = new URLSearchParams(window.location.search).get('chat');
+    if (!chatId) return;
+    const target = readMock<Conversation[]>(CONVERSATIONS_KEY, CONVERSATIONS_SEED).find((c) => c.id === chatId);
+    if (!target) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot post-hydration URL deep-link (must not run during hydration render; same pattern as the responsive detection above)
+    setActiveConvId(target.id);
+    if (window.innerWidth < 768) setChatVisible(true);
   }, []);
 
   const onSidebarDrag = useCallback((dx: number) => setSidebarW((w) => Math.max(160, Math.min(360, w + dx))), []);
@@ -419,6 +477,78 @@ export default function Workspace({
 
   // -------- [SEPYANT 2.1] output-card callbacks ---------------------------
 
+  // -------- [SEPYANT 2.2] project conversation management -----------------
+
+  /** Append a user message to a project conversation and answer with the
+   *  simulated assistant reply — same mock-store persistence as /conversations. */
+  function sendToConversation(payload: { text: string; attachments: { name: string; kind: 'file' | 'url' }[]; resourceIds: string[] }) {
+    if (!activeConv || projectLocked || activeConv.locked) return;
+    const nowIso = new Date().toISOString();
+    const reusedNames = payload.resourceIds.map((id) => projectResources.find((r) => r.id === id)?.name).filter(Boolean) as string[];
+    const conv = activeConv;
+    setConversations((prev) =>
+      prev.map((c) =>
+        c.id === conv.id
+          ? {
+              ...c,
+              // Auto-name unnamed conversations from the first message.
+              title: c.title === 'New conversation' && payload.text ? payload.text.slice(0, 48) : c.title,
+              messages: [
+                ...c.messages,
+                {
+                  id: uid('m'),
+                  role: 'user' as const,
+                  content: payload.text || 'Generate from the attached context.',
+                  at: nowIso,
+                  attachments: payload.attachments.length ? payload.attachments : undefined,
+                  resourceNames: reusedNames.length ? reusedNames : undefined,
+                },
+              ],
+              updatedAt: nowIso,
+            }
+          : c
+      )
+    );
+    setStreaming(true);
+    window.setTimeout(() => {
+      const reply = mockReply(conv.category, conv.title, payload.text, [...reusedNames, ...payload.attachments.map((a) => a.name)]);
+      const at = new Date().toISOString();
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === conv.id
+            ? { ...c, messages: [...c.messages, { id: uid('m'), role: 'assistant' as const, content: reply.content, at, meta: reply.meta }], updatedAt: at }
+            : c
+        )
+      );
+      setStreaming(false);
+    }, 1100);
+  }
+
+  /** New conversation inside this project (AI panel + button). */
+  function newConversation() {
+    if (projectLocked) {
+      toast('This project is locked — unlock it from the sidebar menu first.', 'info');
+      return;
+    }
+    const now = new Date().toISOString();
+    const conv: Conversation = {
+      id: uid('conv'),
+      projectId: project.id,
+      projectName: project.name,
+      title: 'New conversation',
+      category: 'Test Cases',
+      pinned: false,
+      archived: false,
+      locked: false,
+      createdAt: now,
+      updatedAt: now,
+      messages: [],
+    };
+    setConversations((prev) => [conv, ...prev]);
+    setActiveConvId(conv.id);
+    toast('Conversation created in ' + project.name, 'success');
+  }
+
   /** Save a staged attachment permanently as a project resource. */
   function saveAttachmentAsResource(localId: string, att: { name: string; kind: 'file' | 'url'; size?: number }) {
     const now = new Date().toISOString();
@@ -503,7 +633,7 @@ export default function Workspace({
       />
       {sidebarVisible && <Divider onDrag={onSidebarDrag} />}
 
-      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0, position: 'relative' }}>
+      <div style={{ flex: 1, display: 'flex', overflow: 'hidden', minWidth: 0, position: 'relative' }}>
         {!sidebarVisible && (
           <button
             onClick={() => setSidebarVisible(true)}
@@ -529,35 +659,139 @@ export default function Workspace({
             </svg>
           </button>
         )}
-        <div style={{ padding: '8px 20px', borderBottom: `1px solid ${C.border}`, fontSize: 12, color: C.fgMuted, paddingLeft: sidebarVisible ? 20 : 36, display: 'flex', alignItems: 'center', gap: 10 }}>
-          <span style={{ overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{project.name}</span>
-          {/* [SEPYANT 2.1] project resources entry point */}
+
+        {/* [SEPYANT 2.2] project navigation rail — collapses to a compact icon
+            rail; the central work area resizes automatically. */}
+        <nav
+          aria-label="Project sections"
+          style={{
+            width: navCollapsed ? 44 : 172,
+            borderRight: `1px solid ${C.border}`,
+            background: C.sidebar,
+            display: 'flex',
+            flexDirection: 'column',
+            flexShrink: 0,
+            overflow: 'hidden',
+            transition: 'width 140ms ease',
+            paddingTop: 8,
+          }}
+        >
+          {!navCollapsed && (
+            <div style={{ padding: '4px 12px 6px', fontSize: 10, fontWeight: 600, letterSpacing: '0.07em', textTransform: 'uppercase', color: C.fgMuted, fontFamily: 'var(--font-mono)' }}>
+              Project
+            </div>
+          )}
+          {[
+            { key: 'overview', label: 'Overview', Icon: LayoutDashboard, count: null as number | null, onClick: () => setSection('overview') },
+            { key: 'artifacts', label: 'Test plans & cases', Icon: ClipboardList, count: artifacts.length, onClick: () => setSection('artifacts') },
+            { key: 'resources', label: 'Files & resources', Icon: FolderOpen, count: projectResources.length, onClick: () => { setSection('artifacts'); setResourcesOpen(true); } },
+            { key: 'history', label: 'Chat history', Icon: History, count: projectConversations.length, onClick: () => { setChatVisible(true); setHistorySignal((s) => s + 1); } },
+          ].map(({ key, label, Icon, count, onClick }) => {
+            const active = (key === 'overview' && section === 'overview') || (key === 'artifacts' && section === 'artifacts');
+            return (
+              <button
+                key={key}
+                onClick={onClick}
+                aria-current={active ? 'true' : undefined}
+                title={label}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  margin: '1px 6px',
+                  padding: navCollapsed ? '7px 0' : '7px 9px',
+                  justifyContent: navCollapsed ? 'center' : 'flex-start',
+                  borderRadius: 6,
+                  border: 'none',
+                  background: active ? C.surface2 : 'transparent',
+                  color: active ? C.fg : C.fgDim,
+                  cursor: 'pointer',
+                  fontSize: 12,
+                  textAlign: 'left',
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                }}
+                onMouseEnter={(e) => {
+                  if (!active) e.currentTarget.style.background = C.surface2;
+                }}
+                onMouseLeave={(e) => {
+                  if (!active) e.currentTarget.style.background = 'transparent';
+                }}
+              >
+                <Icon size={14} style={{ flexShrink: 0 }} strokeWidth={2} />
+                {!navCollapsed && <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', flex: 1 }}>{label}</span>}
+                {!navCollapsed && count != null && (
+                  <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9.5, color: C.fgMuted, flexShrink: 0 }}>{count}</span>
+                )}
+              </button>
+            );
+          })}
+          <div style={{ flex: 1 }} />
           <button
-            onClick={() => setResourcesOpen(true)}
-            title="Project resources — files and URLs reusable across conversations"
-            aria-label={`Project resources (${projectResources.length})`}
-            style={{
-              marginLeft: 'auto',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-              fontSize: 11.5,
-              fontWeight: 500,
-              padding: '4px 10px',
-              borderRadius: 6,
-              border: `1px solid ${C.border}`,
-              background: 'transparent',
-              color: C.fgDim,
-              cursor: 'pointer',
-              flexShrink: 0,
-            }}
+            onClick={() => setNavCollapsed((v) => !v)}
+            title={navCollapsed ? 'Expand project navigation' : 'Collapse project navigation'}
+            aria-label={navCollapsed ? 'Expand project navigation' : 'Collapse project navigation'}
+            style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, margin: 6, padding: '6px 0', borderRadius: 6, border: 'none', background: 'transparent', color: C.fgMuted, cursor: 'pointer' }}
           >
-            <FolderOpen size={12} />
-            Resources
-            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9.5, color: C.fgMuted, border: `1px solid ${C.border}`, borderRadius: 999, padding: '0 5px' }}>{projectResources.length}</span>
+            {navCollapsed ? <PanelLeftOpen size={13} /> : <PanelLeftClose size={13} />}
+            {!navCollapsed && <span style={{ fontSize: 10.5 }}>Collapse</span>}
           </button>
+        </nav>
+
+        <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0 }}>
+          <div style={{ padding: '8px 20px', borderBottom: `1px solid ${C.border}`, fontSize: 12, color: C.fgMuted, display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span style={{ overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{project.name}</span>
+            {projectLocked && (
+              <span
+                title="This project is locked — read-only until unlocked from the sidebar menu"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 10, fontWeight: 600, color: C.warning, border: `1px solid ${alpha(C.warning, 33)}`, background: alpha(C.warning, 7), padding: '2px 7px', borderRadius: 999, flexShrink: 0 }}
+              >
+                <Lock size={10} /> Locked
+              </span>
+            )}
+            {/* [SEPYANT 2.1] project resources entry point */}
+            <button
+              onClick={() => setResourcesOpen(true)}
+              title="Project resources — files and URLs reusable across conversations"
+              aria-label={`Project resources (${projectResources.length})`}
+              style={{
+                marginLeft: 'auto',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: 11.5,
+                fontWeight: 500,
+                padding: '4px 10px',
+                borderRadius: 6,
+                border: `1px solid ${C.border}`,
+                background: 'transparent',
+                color: C.fgDim,
+                cursor: 'pointer',
+                flexShrink: 0,
+              }}
+            >
+              <FolderOpen size={12} />
+              Resources
+              <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9.5, color: C.fgMuted, border: `1px solid ${C.border}`, borderRadius: 999, padding: '0 5px' }}>{projectResources.length}</span>
+            </button>
+          </div>
+          {section === 'overview' ? (
+            <OverviewSection
+              project={project}
+              artifactCount={artifacts.length}
+              planCount={artifacts.filter((a) => a.type === 'testplan').length}
+              caseCount={artifacts.reduce((n, a) => n + (a.cases?.length || 0), 0)}
+              approvedCount={artifacts.reduce((n, a) => n + (a.cases?.filter((c) => c.reviewStatus === 'approved').length || 0), 0)}
+              conversationCount={projectConversations.length}
+              resourceCount={projectResources.length}
+              locked={projectLocked}
+              onOpenArtifacts={() => setSection('artifacts')}
+              onOpenHistory={() => { setChatVisible(true); setHistorySignal((s) => s + 1); }}
+            />
+          ) : (
+            <IDEPanel artifacts={artifacts} onUpdate={setArtifacts} readOnly={projectLocked} />
+          )}
         </div>
-        <IDEPanel artifacts={artifacts} onUpdate={setArtifacts} />
 
         {/* [FRONTEND-FIRST FIX] floating toggle to bring the chat back when hidden */}
         {!chatVisible && (
@@ -629,6 +863,15 @@ export default function Workspace({
             onRegenerateOutput={regenerateOutput}
             onRefineOutput={refineOutput}
             onSaveOutputToProject={saveOutputToProject}
+            conversation={activeConv}
+            onSendToConversation={sendToConversation}
+            onNewConversation={newConversation}
+            onExitConversation={() => setActiveConvId(null)}
+            historyConversations={projectConversations}
+            historyProjects={allProjects}
+            onSelectConversation={(id) => setActiveConvId(id)}
+            historySignal={historySignal}
+            projectLocked={projectLocked}
           />
         </div>
       )}
@@ -662,6 +905,110 @@ export default function Workspace({
           </svg>
         </button>
       )}
+    </div>
+  );
+}
+
+// ============================================================================
+// [SEPYANT 2.2] Overview section — a project summary instead of an empty
+// decorative page. Shows only data that actually exists (plans/cases from the
+// dev store or Supabase; conversations/resources from the browser mock store).
+// ============================================================================
+function OverviewSection({
+  project,
+  planCount,
+  caseCount,
+  approvedCount,
+  conversationCount,
+  resourceCount,
+  locked,
+  onOpenArtifacts,
+  onOpenHistory,
+}: {
+  project: WorkspaceProject;
+  artifactCount: number;
+  planCount: number;
+  caseCount: number;
+  approvedCount: number;
+  conversationCount: number;
+  resourceCount: number;
+  locked: boolean;
+  onOpenArtifacts: () => void;
+  onOpenHistory: () => void;
+}) {
+  const stats = [
+    { label: 'Conversations', value: conversationCount, hint: 'Chats nested under this project (sidebar + AI panel history)' },
+    { label: 'Test plans', value: planCount, hint: 'Generated plan rounds stored for this project' },
+    { label: 'Test cases', value: caseCount, hint: 'Across all scenarios and rounds' },
+    { label: 'Approved cases', value: approvedCount, hint: 'Ready for export and automation' },
+    { label: 'Files & resources', value: resourceCount, hint: 'Uploads and URLs reusable as AI context' },
+  ];
+  return (
+    <div style={{ flex: 1, overflowY: 'auto', padding: '28px 32px' }}>
+      <div style={{ maxWidth: 760 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <h2 style={{ fontSize: 17, fontWeight: 650, color: C.fg, margin: 0 }}>{project.name}</h2>
+          {locked && (
+            <span title="Locked projects are read-only until unlocked" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 10.5, fontWeight: 600, color: C.warning, border: `1px solid ${alpha(C.warning, 33)}`, background: alpha(C.warning, 7), padding: '2px 8px', borderRadius: 999 }}>
+              <Lock size={10} /> Locked — read-only
+            </span>
+          )}
+        </div>
+        <p style={{ fontSize: 12.5, color: C.fgMuted, lineHeight: 1.6, margin: '8px 0 20px' }}>
+          {project.description?.trim() || 'QA workspace for this project — conversations, test plans, cases and resources are grouped here.'}
+        </p>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 10, marginBottom: 22 }}>
+          {stats.map((s) => (
+            <div key={s.label} title={s.hint} style={{ background: C.surface, border: `1px solid ${C.border}`, borderRadius: 10, padding: '12px 14px' }}>
+              <div style={{ fontFamily: 'var(--font-mono)', fontSize: 20, fontWeight: 700, color: C.fg }}>{s.value}</div>
+              <div style={{ fontSize: 10.5, color: C.fgMuted, marginTop: 3 }}>{s.label}</div>
+            </div>
+          ))}
+        </div>
+
+        {locked && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: alpha(C.warning, 6), border: `1px solid ${alpha(C.warning, 27)}`, borderRadius: 8, padding: '9px 12px', marginBottom: 20 }}>
+            <Lock size={12} color={C.warning} />
+            <span style={{ fontSize: 11.5, color: C.warning, flex: 1 }}>
+              This project is locked. Conversations, case reviews and metadata edits are disabled until you unlock it from the sidebar menu.
+            </span>
+          </div>
+        )}
+
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 22 }}>
+          <button
+            onClick={onOpenArtifacts}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 600, padding: '7px 12px', borderRadius: 6, border: `1px solid ${C.accent}`, background: alpha(C.accent, 9), color: C.accent, cursor: 'pointer' }}
+          >
+            <ClipboardList size={13} /> Review test plans &amp; cases
+          </button>
+          <button
+            onClick={onOpenHistory}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 500, padding: '7px 12px', borderRadius: 6, border: `1px solid ${C.border}`, background: 'transparent', color: C.fgDim, cursor: 'pointer' }}
+          >
+            <History size={13} /> Open chat history
+          </button>
+          <a
+            href="/test-plans"
+            title="Open the QA library"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 500, padding: '7px 12px', borderRadius: 6, border: `1px solid ${C.border}`, background: 'transparent', color: C.fgDim, textDecoration: 'none' }}
+          >
+            Browse QA library
+          </a>
+          <a
+            href="/automation"
+            title="Generate automation scripts from approved test cases"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 500, padding: '7px 12px', borderRadius: 6, border: `1px solid ${C.border}`, background: 'transparent', color: C.fgDim, textDecoration: 'none' }}
+          >
+            Automation
+          </a>
+        </div>
+
+        <p style={{ fontSize: 11, color: C.fgMuted, lineHeight: 1.6, margin: 0, borderTop: `1px solid ${C.border}`, paddingTop: 12 }}>
+          Counts come from this project's stored test plans and your browser's local conversations and resources. Test runs and execution tracking are not implemented yet — approving cases marks them ready for export and script generation.
+        </p>
+      </div>
     </div>
   );
 }

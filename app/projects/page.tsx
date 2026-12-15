@@ -2,23 +2,27 @@ import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
 import { DEV_BYPASS, DEV_USER, getDevProjects } from '@/lib/dev-bypass';
 import { loadDevStoreOnce } from '@/lib/dev-store-persistence';
-import ProjectsOverview from './projects-overview';
+import WelcomeScreen from './welcome-screen';
 
 export default async function ProjectsPage() {
-  // [SEPYANT 2.0] /projects is now a real projects overview (Phase 2: create,
-  // organise and switch between projects) instead of an automatic redirect
-  // into the most recent workspace. The original Supabase data flow and the
-  // dev-bypass store are unchanged — only the redirect behaviour was
-  // replaced by the overview UI.
+  // [SEPYANT 2.3] /projects is the calm welcome screen: a greeting and a chat
+  // composer, nothing else. The projects overview (cards, archived disclosure,
+  // recent chats) lives at /projects/all; project creation at /projects/new —
+  // both reachable from the sidebar. The project list below only feeds the
+  // sidebar navigation.
   if (DEV_BYPASS) {
     // [DEV MOCK PERSISTENCE] hydrate the mock store from disk (first access
     // in this server process only) so crafted demo data survives restarts.
     loadDevStoreOnce();
-    const devProjects = getDevProjects();
-    return <ProjectsOverview userEmail={DEV_USER.email} projects={devProjects.map((p) => ({ id: p.id, name: p.name, created_at: p.created_at, description: p.description }))} />;
+    return (
+      <WelcomeScreen
+        userEmail={DEV_USER.email}
+        projects={getDevProjects().map((p) => ({ id: p.id, name: p.name }))}
+      />
+    );
   }
 
-  const supabase = createClient();
+  const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
@@ -27,8 +31,8 @@ export default async function ProjectsPage() {
 
   const { data: projects } = await supabase
     .from('projects')
-    .select('id, name, description, created_at')
+    .select('id, name')
     .order('created_at', { ascending: false });
 
-  return <ProjectsOverview userEmail={user.email || ''} projects={projects || []} />;
+  return <WelcomeScreen userEmail={user.email || ''} projects={projects || []} />;
 }

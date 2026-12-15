@@ -1,8 +1,10 @@
 'use client';
 
 // ============================================================================
-// [SEPYANT 2.0] Notifications popover for the AppSidebar bell (Phase 6).
-// Mock team notifications; read/unread state persists via the mock store.
+// [SEPYANT 2.0] Notifications popover (Phase 6, re-homed in the UX
+// simplification pass). Mock team notifications; read/unread state persists
+// via the mock store. Opens upward from a bottom-anchored trigger (legacy)
+// or downward from a top-anchored trigger (profile menu) via `openDown`.
 // ============================================================================
 
 import { useEffect, useRef, useState } from 'react';
@@ -28,7 +30,16 @@ export function useUnreadNotifications(): { count: number; notifications: MockNo
   return { count, notifications, markAllRead };
 }
 
-export default function NotificationsPopover({ onClose, anchorTop }: { onClose: () => void; anchorTop: number }) {
+export default function NotificationsPopover({
+  onClose,
+  anchorTop,
+  openDown = false,
+}: {
+  onClose: () => void;
+  anchorTop: number;
+  /** Top-anchored triggers (profile menu at the top of the sidebar) open downward. */
+  openDown?: boolean;
+}) {
   const router = useRouter();
   const { notifications, markAllRead } = useUnreadNotifications();
   const ref = useRef<HTMLDivElement>(null);
@@ -57,13 +68,15 @@ export default function NotificationsPopover({ onClose, anchorTop }: { onClose: 
       aria-label="Notifications"
       style={{
         // Fixed overlay: escapes the sidebar's overflow:hidden clipping so the
-        // panel can be wider than the 224px rail. Opens upward from the bell.
+        // panel can be wider than the 224px rail. Bottom triggers open upward,
+        // top triggers (profile menu) open downward.
         position: 'fixed',
-        bottom: `calc(100vh - ${anchorTop - 6}px)`,
+        ...(openDown
+          ? { top: anchorTop + 6, maxHeight: 380 }
+          : { bottom: `calc(100vh - ${anchorTop - 6}px)`, maxHeight: anchorTop - 70 }),
         left: 10,
         width: 320,
         maxWidth: 'calc(100vw - 24px)',
-        maxHeight: anchorTop - 70,
         display: 'flex',
         flexDirection: 'column',
         zIndex: 95,

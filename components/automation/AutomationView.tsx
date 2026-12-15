@@ -2,21 +2,30 @@
 
 // ============================================================================
 // [SEPYANT 2.0] Automation & script generator (Phase 4 — automation framework
-// support). Turns the demo QA test cases into framework-ready automation
-// scripts (Playwright, Selenium, Appium, Cypress, Postman) in three steps:
-// pick a framework, pick a case, pick a language — then Generate.
+// support). Turns QA test cases into framework-ready automation scripts
+// (Playwright, Selenium, Appium, Cypress, Postman) in four steps: pick a
+// project, pick a framework, pick a case, pick a language — then Generate.
+//
+// Case sources: without a project the built-in SEPYANT demo cases are used;
+// with a project selected (dev bypass only) the view fetches that project's
+// APPROVED test cases from the dev-only /api/dev/test-cases route and feeds
+// them through the same local template pipeline. Unapproved cases are never
+// offered for script generation.
 //
 // Honesty: scripts are assembled locally from deterministic templates in
-// lib/qa-mock/automation.ts — they are never executed and nothing leaves the
-// browser. Selections persist client-side via the mock store
-// ("automation.prefs.v1") so the last setup survives a refresh.
+// lib/qa-mock/automation.ts — they are never executed. Project cases come
+// from the dev demo store ("dev demo data"); the generated output keeps its
+// demo/not-executed labeling either way. Selections persist client-side via
+// the mock store ("automation.prefs.v2") so the last setup survives a
+// refresh.
 // ============================================================================
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Code2, Copy, Download, FileCode2, Sparkles } from 'lucide-react';
+import { Code2, Copy, Download, FileCode2, Loader2, Sparkles } from 'lucide-react';
 import { C, alpha } from '@/lib/theme';
+import { DEV_BYPASS } from '@/lib/dev-bypass';
 import AppShell from '@/components/shell/AppShell';
-import { Button, Card, Chip, EmptyState, FilterChips, IconBtn, PageHeader } from '@/components/shell/bits';
+import { Button, Card, Chip, EmptyState, FilterChips, IconBtn, PageHeader, Select } from '@/components/shell/bits';
 import { toast } from '@/components/shell/Toast';
 import { copyText, downloadText, useMockStore } from '@/lib/mock-store';
 import {
@@ -28,6 +37,7 @@ import {
   runCommandFor,
   scriptFilename,
   type AutomationPriority,
+  type AutomationTestCase,
   type FrameworkId,
   type GeneratedScript,
   type ScriptLang,
@@ -36,15 +46,103 @@ import { CodeBlock, highlightCode, type CodeLang } from '@/components/automation
 
 // ------------------------------------------------------------------- setup
 
-type AutomationPrefs = { framework: FrameworkId; caseId: string; language: ScriptLang };
-type OutputState = { framework: FrameworkId; language: ScriptLang; caseId: string; generated: GeneratedScript };
+type AutomationPrefs = { projectId: string; framework: FrameworkId; caseId: string; language: ScriptLang };
+type OutputState = {
+  framework: FrameworkId;
+  language: ScriptLang;
+  caseId: string;
+  /** Snapshot of the case title at generation time — the case list may
+   *  change source (project switch) after the script was generated. */
+  caseTitle: string;
+  generated: GeneratedScript;
+};
 
-const PREFS_KEY = 'automation.prefs.v1';
+const PREFS_KEY = 'automation.prefs.v2';
 const PREFS_SEED: AutomationPrefs = {
+  projectId: '',
   framework: 'playwright',
   caseId: AUTOMATION_TEST_CASES[0].id,
   language: 'typescript',
 };
+
+// --------------------------------------------------- project case source
+
+const AUTOMATION_PRIORITIES: AutomationPriority[] = ['low', 'medium', 'high', 'critical'];
+
+/** One case as returned by GET /api/dev/test-cases (dev bypass only). */
+type ProjectCaseJson = {
+  id: string;
+  title: string;
+  preconditions: string;
+  steps: string[];
+  expected: string;
+  priority: string;
+  approved: boolean;
+};
+
+type ProjectCasesResponse = {
+  cases: ProjectCaseJson[];
+  project: { id: string; name: string };
+  devMock: boolean;
+};
+
+/** A project case mapped into the exact AutomationTestCase shape the local
+ *  script templates already consume, plus the approval flag used for
+ *  filtering. `data` stays empty — project cases carry no fixture values, so
+ *  the templates fall back to their demo placeholders. */
+type ProjectCase = AutomationTestCase & { approved: boolean };
+
+type ProjectCasesState = {
+  status: 'idle' | 'loading' | 'ready' | 'error';
+  projectId: string | null;
+  projectName: string | null;
+  cases: ProjectCase[];
+};
+
+const PROJECT_CASES_IDLE: ProjectCasesState = { status: 'idle', projectId: null, projectName: null, cases: [] };
+
+/** Defensively map the dev-route JSON into ProjectCase objects — the dev
+ *  store is mock data, never trust its shape blindly. */
+function toProjectCase(raw: ProjectCaseJson, projectName: string): ProjectCase {
+  const priority = AUTOMATION_PRIORITIES.includes(raw.priority as AutomationPriority)
+    ? (raw.priority as AutomationPriority)
+    : 'medium';
+  return {
+    id: typeof raw.id === 'string' ? raw.id : '',
+    title: typeof raw.title === 'string' && raw.title.trim() ? raw.title : 'Untitled test case',
+    project: projectName,
+    preconditions: typeof raw.preconditions === 'string' ? raw.preconditions : '',
+    steps: Array.isArray(raw.steps) ? raw.steps.filter((s): s is string => typeof s === 'string') : [],
+    expected: typeof raw.expected === 'string' ? raw.expected : '',
+    priority,
+    data: {},
+    approved: raw.approved === true,
+  };
+}
+
+/** Honest one-line status for Step 1 (case source), covering every state:
+ *  demo fallback, no backend connection, loading, fetch error, project with
+ *  approved cases, project without approved cases. */
+function projectStatusCopy(
+  state: ProjectCasesState,
+  selected: boolean,
+  loading: boolean,
+  using: boolean,
+  approvedCount: number
+): string {
+  if (!selected) {
+    return 'SEPYANT demo cases are used. Select a project to generate scripts from its approved test cases instead.';
+  }
+  if (!DEV_BYPASS) {
+    return 'Per-project case fetching requires the backend connection, which is not available here — SEPYANT demo cases are shown instead.';
+  }
+  if (loading) return "Reading this project's test cases from the dev store…";
+  if (state.status === 'error') return "Could not load this project's cases — SEPYANT demo cases are shown instead.";
+  if (using) {
+    return `${approvedCount} of ${state.cases.length} cases in this project are approved — only approved cases are offered for script generation (dev demo data).`;
+  }
+  return 'No approved test cases in this project yet — approve cases in a project workspace first, or use demo cases.';
+}
 
 const LANGUAGE_LABEL: Record<ScriptLang, string> = {
   typescript: 'TypeScript',
@@ -164,7 +262,9 @@ export default function AutomationView({
   const [generating, setGenerating] = useState(false);
   const [output, setOutput] = useState<OutputState | null>(null);
   const [focusLine, setFocusLine] = useState<number | null>(null);
+  const [projectState, setProjectState] = useState<ProjectCasesState>(PROJECT_CASES_IDLE);
   const timerRef = useRef<number | null>(null);
+  const fetchSeqRef = useRef(0);
 
   // Clear a pending "generating" timer if the view unmounts mid-generation.
   useEffect(() => {
@@ -173,25 +273,102 @@ export default function AutomationView({
     };
   }, []);
 
+  // ---------------------------------------------------------------- derived
   // Defensive lookups keep stale persisted prefs from ever crashing the view.
+
   const framework = FRAMEWORKS.find((f) => f.id === prefs.framework) ?? FRAMEWORKS[0];
-  const activeCase = AUTOMATION_TEST_CASES.find((c) => c.id === prefs.caseId) ?? AUTOMATION_TEST_CASES[0];
   const language: ScriptLang = framework.languages.includes(prefs.language)
     ? prefs.language
     : framework.languages[0];
 
-  const outputCase = output ? AUTOMATION_TEST_CASES.find((c) => c.id === output.caseId) : undefined;
+  // A persisted projectId may reference a project that no longer exists
+  // (deleted in another view) — normalize back to demo cases in that case.
+  const selectedProjectId = projects.some((p) => p.id === prefs.projectId) ? prefs.projectId : '';
+  const projectSelected = selectedProjectId !== '';
+  const projectReady = projectState.status === 'ready' && projectState.projectId === selectedProjectId;
+  const projectLoading =
+    DEV_BYPASS &&
+    projectSelected &&
+    (projectState.status === 'loading' ||
+      projectState.status === 'idle' ||
+      (projectState.status === 'ready' && projectState.projectId !== selectedProjectId));
+  const approvedProjectCases = projectReady ? projectState.cases.filter((c) => c.approved) : [];
+  const usingProjectCases = projectReady && approvedProjectCases.length > 0;
+
+  // The effective case list: approved cases from the selected project (dev
+  // bypass only) or the built-in demo list. Never empty, so activeCase always
+  // resolves. Both entries share the AutomationTestCase shape the local
+  // template pipeline (generateScript) expects.
+  const caseList: AutomationTestCase[] = usingProjectCases ? approvedProjectCases : AUTOMATION_TEST_CASES;
+  const activeCase = caseList.find((c) => c.id === prefs.caseId) ?? caseList[0];
+
   const outputFramework = output ? FRAMEWORKS.find((f) => f.id === output.framework) : undefined;
   const stale =
     output !== null && (output.framework !== framework.id || output.language !== language || output.caseId !== activeCase.id);
+
+  const statusCopy = projectStatusCopy(projectState, projectSelected, projectLoading, usingProjectCases, approvedProjectCases.length);
 
   const runCommand = runCommandFor(framework.id, language);
   const downloadExt = SCRIPT_EXT[framework.id][language] ?? 'txt';
 
   const outputCodeLines = useMemo(() => (output ? output.generated.code.split('\n') : []), [output]);
 
+  // Fetch the selected project's cases (dev bypass only — the dev-only route
+  // serves them from the local dev store). Any failure falls back to the demo
+  // list; in non-bypass mode no client-side backend queries are attempted.
+  // Resetting to idle uses the React-approved "adjust state when a prop
+  // changes" render pattern; the loading display is derived from status
+  // 'idle' above, so the fetch effect itself never calls setState sync-wise.
+  const [prevSelectedProject, setPrevSelectedProject] = useState(selectedProjectId);
+  if (prevSelectedProject !== selectedProjectId) {
+    setPrevSelectedProject(selectedProjectId);
+    if ((!selectedProjectId || !DEV_BYPASS) && projectState !== PROJECT_CASES_IDLE) {
+      setProjectState(PROJECT_CASES_IDLE);
+    }
+  }
+
+  useEffect(() => {
+    if (!selectedProjectId || !DEV_BYPASS) return;
+    const seq = fetchSeqRef.current + 1;
+    fetchSeqRef.current = seq;
+    fetch(`/api/dev/test-cases?projectId=${encodeURIComponent(selectedProjectId)}`)
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = (await res.json()) as ProjectCasesResponse;
+        if (!data || !Array.isArray(data.cases) || !data.project) throw new Error('Unexpected response shape');
+        return data;
+      })
+      .then((data) => {
+        if (fetchSeqRef.current !== seq) return; // a newer selection superseded this response
+        setProjectState({
+          status: 'ready',
+          projectId: data.project.id,
+          projectName: data.project.name,
+          cases: data.cases.map((raw) => toProjectCase(raw, data.project.name)).filter((c) => c.id !== ''),
+        });
+      })
+      .catch(() => {
+        if (fetchSeqRef.current !== seq) return;
+        setProjectState({ status: 'error', projectId: null, projectName: null, cases: [] });
+      });
+  }, [selectedProjectId]);
+
   function updatePrefs(patch: Partial<AutomationPrefs>) {
     setPrefs((prev) => ({ ...prev, ...patch }));
+  }
+
+  function handleProjectChange(next: string) {
+    if (!next) {
+      // Back to the demo list — keep the demo selection when it still exists.
+      const keepDemo = AUTOMATION_TEST_CASES.some((c) => c.id === prefs.caseId);
+      updatePrefs({ projectId: '', caseId: keepDemo ? prefs.caseId : AUTOMATION_TEST_CASES[0].id });
+      return;
+    }
+    // The case list changes with the project, so clear the case selection;
+    // the first approved case of the fetched list becomes active once loading
+    // finishes. Language is deliberately kept — it only resets when the
+    // framework changes (existing behavior).
+    updatePrefs({ projectId: next, caseId: '' });
   }
 
   function handleGenerate() {
@@ -203,6 +380,7 @@ export default function AutomationView({
         framework: framework.id,
         language,
         caseId: activeCase.id,
+        caseTitle: activeCase.title,
         generated: generateScript(framework.id, language, activeCase),
       });
       setGenerating(false);
@@ -246,18 +424,62 @@ export default function AutomationView({
       <PageHeader
         icon={<Code2 size={17} />}
         title="Automation & script generator"
-        description="Turn QA test cases into framework-ready automation scripts. Scripts are assembled locally from SEPYANT templates — they are not executed, and nothing leaves your browser."
+        description={
+          DEV_BYPASS
+            ? 'Turn QA test cases into framework-ready automation scripts. Scripts are assembled locally from SEPYANT templates — they are not executed. With a project selected, cases come from its approved test cases (dev demo data).'
+            : 'Turn QA test cases into framework-ready automation scripts. Scripts are assembled locally from SEPYANT templates — they are not executed, and nothing leaves your browser.'
+        }
         right={
           <>
             <Chip color={C.fgMuted}>{FRAMEWORKS.length} frameworks</Chip>
-            <Chip color={C.fgDim}>{AUTOMATION_TEST_CASES.length} demo cases</Chip>
+            {usingProjectCases ? (
+              <Chip
+                color={C.accent}
+                title={`Approved cases from ${projectState.projectName} (dev demo data) — scripts are still assembled locally`}
+              >
+                {caseList.length} approved cases
+              </Chip>
+            ) : (
+              <Chip color={C.fgDim}>{AUTOMATION_TEST_CASES.length} demo cases</Chip>
+            )}
           </>
         }
       />
 
-      {/* ---------------------------------------------- step 1 — framework */}
-      <section aria-label="Step 1 — pick a framework" style={{ marginBottom: 18 }}>
-        <p style={SECTION_LABEL}>Step 1 — Framework</p>
+      {/* ------------------------------------------------ step 1 — project */}
+      <section aria-label="Step 1 — pick a project" style={{ marginBottom: 18 }}>
+        <p style={SECTION_LABEL}>Step 1 — Project</p>
+        <Card>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+            <Select
+              value={selectedProjectId}
+              onChange={handleProjectChange}
+              options={[
+                { value: '', label: 'Demo cases (no project)' },
+                ...projects.map((p) => ({ value: p.id, label: p.name })),
+              ]}
+              ariaLabel="Project supplying the test cases"
+              width={280}
+            />
+            {usingProjectCases && (
+              <Chip color={C.accent} title="Approved cases read from this project (dev demo data)">
+                {projectState.projectName}
+              </Chip>
+            )}
+            {projectLoading && (
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: C.fgMuted }}>
+                <Loader2 size={13} className="sepyant-sparkle" />
+                Loading project cases…
+              </span>
+            )}
+          </div>
+          <p style={{ margin: '10px 0 0', fontSize: 11.5, color: C.fgMuted, lineHeight: 1.5 }}>{statusCopy}</p>
+        </Card>
+      </section>
+
+      {/* ---------------------------------------------- step 2 — framework */}
+      <section aria-label="Step 2 — pick a framework" style={{ marginBottom: 18 }}>
+        <p style={SECTION_LABEL}>Step 2 — Framework</p>
         <div
           role="radiogroup"
           aria-label="Automation framework"
@@ -278,77 +500,98 @@ export default function AutomationView({
         </div>
       </section>
 
-      {/* ---------------------------------------------- step 2 — test case */}
+      {/* ---------------------------------------------- step 3 — test case */}
       <Card style={{ marginBottom: 18 }}>
-        <p style={SECTION_LABEL}>Step 2 — Test case</p>
-        <div
-          role="radiogroup"
-          aria-label="Test case"
-          className="sepyant-scroll"
-          style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 302, overflowY: 'auto', paddingRight: 2 }}
-        >
-          {AUTOMATION_TEST_CASES.map((c) => {
-            const selected = c.id === activeCase.id;
-            return (
-              <button
-                key={c.id}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                onClick={() => updatePrefs({ caseId: c.id })}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 10,
-                  width: '100%',
-                  minHeight: 44,
-                  padding: '9px 12px',
-                  borderRadius: 8,
-                  cursor: 'pointer',
-                  textAlign: 'left',
-                  background: selected ? alpha(C.accent, 5) : 'transparent',
-                  border: `1px solid ${selected ? C.accent : 'transparent'}`,
-                  fontFamily: 'inherit',
-                }}
-              >
-                <span style={{ flex: 1, minWidth: 0 }}>
-                  <span
+        <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+          <p style={SECTION_LABEL}>Step 3 — Test case</p>
+          <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: C.fgMuted }}>
+            {usingProjectCases
+              ? `${caseList.length} approved of ${projectState.cases.length} project cases (dev demo data)`
+              : `${caseList.length} demo cases`}
+          </span>
+        </div>
+        {usingProjectCases && (
+          <p style={{ margin: '0 0 10px', fontSize: 11.5, color: C.fgMuted, lineHeight: 1.5 }}>
+            Cases come from your project&apos;s approved test cases (dev demo data). Cases still pending approval stay hidden here until they are approved in the project workspace.
+          </p>
+        )}
+        {projectLoading ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '14px 2px', fontSize: 12, color: C.fgMuted }}>
+            <Loader2 size={14} className="sepyant-sparkle" />
+            Loading project cases…
+          </div>
+        ) : (
+          <>
+            <div
+              role="radiogroup"
+              aria-label="Test case"
+              className="sepyant-scroll"
+              style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 302, overflowY: 'auto', paddingRight: 2 }}
+            >
+              {caseList.map((c) => {
+                const selected = c.id === activeCase.id;
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    onClick={() => updatePrefs({ caseId: c.id })}
                     style={{
-                      display: 'block',
-                      fontSize: 12.5,
-                      fontWeight: 500,
-                      color: selected ? C.fg : C.fgDim,
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 10,
+                      width: '100%',
+                      minHeight: 44,
+                      padding: '9px 12px',
+                      borderRadius: 8,
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      background: selected ? alpha(C.accent, 5) : 'transparent',
+                      border: `1px solid ${selected ? C.accent : 'transparent'}`,
+                      fontFamily: 'inherit',
                     }}
                   >
-                    {c.title}
-                  </span>
-                  <span style={{ display: 'block', fontSize: 10.5, color: C.fgMuted, marginTop: 2 }}>
-                    {c.project} · {c.steps.length} steps
-                  </span>
-                </span>
-                <Chip color={PRIORITY_COLOR[c.priority]}>{c.priority}</Chip>
-              </button>
-            );
-          })}
-        </div>
-        <div style={{ marginTop: 12, paddingTop: 12, borderTop: `1px solid ${C.border}`, display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <p style={{ margin: 0, fontSize: 11.5, color: C.fgMuted, lineHeight: 1.5 }}>
-            <span style={{ color: C.fgDim, fontWeight: 600 }}>Preconditions — </span>
-            {activeCase.preconditions}
-          </p>
-          <p style={{ margin: 0, fontSize: 11.5, color: C.fgMuted, lineHeight: 1.5 }}>
-            <span style={{ color: C.success, fontWeight: 600 }}>Expected — </span>
-            {activeCase.expected}
-          </p>
-        </div>
+                    <span style={{ flex: 1, minWidth: 0 }}>
+                      <span
+                        style={{
+                          display: 'block',
+                          fontSize: 12.5,
+                          fontWeight: 500,
+                          color: selected ? C.fg : C.fgDim,
+                          whiteSpace: 'nowrap',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                        }}
+                      >
+                        {c.title}
+                      </span>
+                      <span style={{ display: 'block', fontSize: 10.5, color: C.fgMuted, marginTop: 2 }}>
+                        {c.project} · {c.steps.length} steps
+                      </span>
+                    </span>
+                    <Chip color={PRIORITY_COLOR[c.priority]}>{c.priority}</Chip>
+                  </button>
+                );
+              })}
+            </div>
+            <div style={{ marginTop: 12, paddingTop: 12, borderTop: `1px solid ${C.border}`, display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <p style={{ margin: 0, fontSize: 11.5, color: C.fgMuted, lineHeight: 1.5 }}>
+                <span style={{ color: C.fgDim, fontWeight: 600 }}>Preconditions — </span>
+                {activeCase.preconditions || 'None recorded.'}
+              </p>
+              <p style={{ margin: 0, fontSize: 11.5, color: C.fgMuted, lineHeight: 1.5 }}>
+                <span style={{ color: C.success, fontWeight: 600 }}>Expected — </span>
+                {activeCase.expected}
+              </p>
+            </div>
+          </>
+        )}
       </Card>
 
-      {/* ---------------------------------- step 3 — language and generate */}
+      {/* ---------------------------------- step 4 — language and generate */}
       <Card style={{ marginBottom: 18 }}>
-        <p style={SECTION_LABEL}>Step 3 — Language</p>
+        <p style={SECTION_LABEL}>Step 4 — Language</p>
         <FilterChips
           value={language}
           onChange={(v) => updatePrefs({ language: v as ScriptLang })}
@@ -385,7 +628,7 @@ export default function AutomationView({
       </Card>
 
       {/* --------------------------------------------- generated script */}
-      {output && outputFramework && outputCase ? (
+      {output && outputFramework ? (
         <section aria-label="Generated script" className="sepyant-fade-in" style={{ marginBottom: 18 }}>
           <p style={SECTION_LABEL}>Generated script</p>
           <Card>
@@ -405,7 +648,7 @@ export default function AutomationView({
                   <div style={{ fontSize: 13, fontWeight: 600, color: C.fg }}>
                     {outputFramework.name} · {LANGUAGE_LABEL[output.language]}
                   </div>
-                  <div style={{ fontSize: 11, color: C.fgMuted, marginTop: 2 }}>{outputCase.title}</div>
+                  <div style={{ fontSize: 11, color: C.fgMuted, marginTop: 2 }}>{output.caseTitle}</div>
                 </div>
               </div>
               <div style={{ display: 'flex', gap: 8 }}>
@@ -433,7 +676,7 @@ export default function AutomationView({
           <EmptyState
             icon={<FileCode2 size={22} />}
             title="No script generated yet"
-            body="Pick a framework, a test case and a language, then hit Generate. The script is assembled locally from SEPYANT templates — nothing is executed and nothing leaves the browser."
+            body="Pick a project (or stay on demo cases), a framework, a test case and a language, then hit Generate. The script is assembled locally from SEPYANT templates — nothing is executed."
           />
         </div>
       )}

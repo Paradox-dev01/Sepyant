@@ -1,5 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { DEV_BYPASS, deleteDevTestCase, updateDevTestCase, type DevCaseFields } from '@/lib/dev-bypass';
+import {
+  DEV_BYPASS,
+  deleteDevTestCase,
+  getDevProject,
+  getDevTestPlans,
+  updateDevTestCase,
+  type DevCaseFields,
+} from '@/lib/dev-bypass';
 import { loadDevStoreOnce, saveDevStore } from '@/lib/dev-store-persistence';
 
 // ============================================================================
@@ -10,6 +17,11 @@ import { loadDevStoreOnce, saveDevStore } from '@/lib/dev-store-persistence';
 // Answers 404 unless the dev bypass flag is active (production can never
 // enable it: the flag requires NODE_ENV=development). Full restore: delete
 // this file together with lib/dev-bypass.ts and lib/dev-store-persistence.ts.
+//
+// [SEPYANT 2.3] Adds a read-only GET (projectId query param) used by the
+// automation view's project selector: it flattens all of a project's test
+// cases (across plans/scenarios) into the minimal shape the script generator
+// needs. PATCH/DELETE below are unchanged.
 // ============================================================================
 
 type CaseBody = {
@@ -44,6 +56,38 @@ function validate(body: CaseBody | null | undefined): { error: string; status: n
     }
   }
   return null;
+}
+
+// [SEPYANT 2.3] Read-only handler for the automation view. Read-only — the
+// dev store is never saved here. Unknown projectId mirrors a 404, exactly
+// like the mutation handlers below.
+export async function GET(req: NextRequest) {
+  if (!DEV_BYPASS) {
+    return NextResponse.json({ error: 'Not available' }, { status: 404 });
+  }
+  const projectId = req.nextUrl.searchParams.get('projectId');
+  if (!projectId) {
+    return NextResponse.json({ error: 'projectId query parameter is required' }, { status: 400 });
+  }
+  loadDevStoreOnce();
+  const project = getDevProject(projectId);
+  if (!project) {
+    return NextResponse.json({ error: 'Project not found' }, { status: 404 });
+  }
+  const cases = getDevTestPlans(projectId).flatMap((plan) =>
+    plan.test_scenarios.flatMap((scenario) =>
+      scenario.test_cases.map((tc) => ({
+        id: tc.id,
+        title: tc.title,
+        preconditions: tc.preconditions,
+        steps: tc.steps_json,
+        expected: tc.expected_result,
+        priority: tc.priority,
+        approved: tc.approved,
+      }))
+    )
+  );
+  return NextResponse.json({ cases, project: { id: project.id, name: project.name }, devMock: true });
 }
 
 export async function PATCH(req: NextRequest) {

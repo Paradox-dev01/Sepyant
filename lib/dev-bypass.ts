@@ -43,6 +43,12 @@ export type DevProject = {
   name: string;
   description: string | null;
   created_at: string;
+  // [SEPYANT 2.2] UI lifecycle state — mirrored by the client surfaces.
+  // `archived` hides the project from active lists (data preserved);
+  // `locked` marks it read-only (no new messages / metadata edits). Neither
+  // relates to authentication or permissions.
+  archived: boolean;
+  locked: boolean;
 };
 
 export type DevTestCase = {
@@ -114,16 +120,64 @@ export function getDevProjects(): DevProject[] {
   return store().projects;
 }
 
-export function createDevProject(name: string): DevProject {
+export function createDevProject(name: string, description?: string | null): DevProject {
   const project: DevProject = {
     id: devId('project'),
     name,
-    description: null,
+    description: description?.trim() ? description.trim() : null,
     created_at: new Date().toISOString(),
+    archived: false,
+    locked: false,
   };
   // newest-first, matching the real query (created_at desc) on /projects
   store().projects.unshift(project);
   return project;
+}
+
+// [SEPYANT 2.2] Seed helper — insert a project with a specific id so the dev
+// store stays in sync with the frontend seed project ids (proj-ecommerce …).
+// Used by scripts/seed-dev-store.ts only.
+export function upsertDevProject(project: DevProject): void {
+  const s = store();
+  const existing = s.projects.find((p) => p.id === project.id);
+  if (existing) {
+    Object.assign(existing, project);
+    return;
+  }
+  s.projects.unshift(project);
+}
+
+export type DevProjectPatch = {
+  name?: string;
+  description?: string | null;
+  archived?: boolean;
+  locked?: boolean;
+};
+
+export function updateDevProject(id: string, patch: DevProjectPatch): DevProject | null {
+  const project = getDevProject(id);
+  if (!project) return null;
+  if (patch.name !== undefined) {
+    const name = patch.name.trim();
+    if (name) project.name = name;
+  }
+  if (patch.description !== undefined) {
+    project.description = patch.description && patch.description.trim() ? patch.description.trim() : null;
+  }
+  if (patch.archived !== undefined) project.archived = patch.archived;
+  if (patch.locked !== undefined) project.locked = patch.locked;
+  return project;
+}
+
+/** Deletes a project and its dev-store test plans. Conversations are a
+ *  client-side mock store — the UI detaches them to standalone on delete. */
+export function deleteDevProject(id: string): boolean {
+  const s = store();
+  const before = s.projects.length;
+  s.projects = s.projects.filter((p) => p.id !== id);
+  if (s.projects.length === before) return false;
+  delete s.plansByProject[id];
+  return true;
 }
 
 export function getDevProject(id: string): DevProject | undefined {
@@ -189,7 +243,7 @@ function addDevTestPlan(projectId: string, plan: DevTestPlan): void {
 // ---------------------------------------------------------------------------
 
 export function snapshotDevStore(): string {
-  return JSON.stringify({ version: 1, data: store() });
+  return JSON.stringify({ version: 2, data: store() });
 }
 
 export function restoreDevStore(json: string): boolean {
@@ -197,7 +251,10 @@ export function restoreDevStore(json: string): boolean {
     const parsed = JSON.parse(json) as { version?: number; data?: DevStore };
     const d = parsed?.data;
     if (
-      parsed?.version !== 1 ||
+      // [SEPYANT 2.2] v2 adds archived/locked on projects. v1 snapshots are
+      // still accepted — the flags are normalised to false below so old demo
+      // data keeps loading instead of being thrown away.
+      (parsed?.version !== 1 && parsed?.version !== 2) ||
       !d ||
       !Array.isArray(d.projects) ||
       typeof d.plansByProject !== 'object' ||
@@ -207,7 +264,11 @@ export function restoreDevStore(json: string): boolean {
       return false;
     }
     globalRef.__sepyantDevStore = {
-      projects: d.projects,
+      projects: d.projects.map((p) => ({
+        ...p,
+        archived: p.archived === true,
+        locked: p.locked === true,
+      })),
       plansByProject: d.plansByProject,
       counter: d.counter,
     };

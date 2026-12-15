@@ -7,7 +7,7 @@ export default async function Home() {
   // bypassed in development. The original logic below is untouched.
   if (DEV_BYPASS) redirect('/projects');
 
-  const supabase = createClient();
+  const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();

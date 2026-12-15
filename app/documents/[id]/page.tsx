@@ -13,13 +13,16 @@ import DocumentDetail from '@/components/documents/DocumentDetail';
 // branch first, original Supabase flow untouched below.
 // ============================================================================
 
-export default async function DocumentPage({ params }: { params: { id: string } }) {
+export default async function DocumentPage({ params }: { params: Promise<{ id: string }> }) {
+  // [NEXT 15] params is a Promise in Next 15+ and must be awaited.
+  const { id } = await params;
+
   if (DEV_BYPASS) {
     loadDevStoreOnce();
-    return <DocumentDetail id={params.id} userEmail={DEV_USER.email} projects={getDevProjects().map((p) => ({ id: p.id, name: p.name }))} />;
+    return <DocumentDetail id={id} userEmail={DEV_USER.email} projects={getDevProjects().map((p) => ({ id: p.id, name: p.name }))} />;
   }
 
-  const supabase = createClient();
+  const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
@@ -28,5 +31,5 @@ export default async function DocumentPage({ params }: { params: { id: string } 
 
   const { data: projects } = await supabase.from('projects').select('id, name').order('created_at', { ascending: false });
 
-  return <DocumentDetail id={params.id} userEmail={user.email || ''} projects={projects || []} />;
+  return <DocumentDetail id={id} userEmail={user.email || ''} projects={projects || []} />;
 }

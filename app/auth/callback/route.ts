@@ -8,9 +8,13 @@ export async function GET(request: NextRequest) {
   const code = searchParams.get('code');
 
   if (code) {
-    const supabase = createClient();
-    await supabase.auth.exchangeCodeForSession(code);
+    const supabase = await createClient(); // async since Next.js 15
+    const { error } = await supabase.auth.exchangeCodeForSession(code);
+    if (!error) {
+      return NextResponse.redirect(`${origin}/projects`);
+    }
   }
 
-  return NextResponse.redirect(`${origin}/projects`);
+  // no code, or the exchange failed: back to login with a reason
+  return NextResponse.redirect(`${origin}/login?error=auth_callback`);
 }

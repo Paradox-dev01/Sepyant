@@ -2,8 +2,9 @@ import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
 
 // Used inside Server Components / API routes - respects RLS via the user's session
-export function createClient() {
-  const cookieStore = cookies();
+// [NEXT 15] cookies() is asynchronous in Next 15+, so this factory is now async.
+export async function createClient() {
+  const cookieStore = await cookies();
 
   return createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,
