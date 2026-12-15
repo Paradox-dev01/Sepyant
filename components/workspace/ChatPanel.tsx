@@ -468,6 +468,23 @@ export default function ChatPanel({
       )}
 
       <div style={{ padding: '10px 14px 14px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {/* [BACKEND] Saved chats are still demo (AI phase). Real generation
+            (saved test plans, bug reports, notifications) runs in Session. */}
+        {convActive && !DEV_BYPASS && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: alpha(C.accent, 8), border: `1px solid ${alpha(C.accent, 30)}`, borderRadius: 8, padding: '7px 10px' }}>
+            <span style={{ fontSize: 11, color: C.fgDim, flex: 1, lineHeight: 1.45 }}>
+              Saved chats are demo for now — nothing here is saved to the project. Use Session to generate real test plans and documents.
+            </span>
+            {onExitConversation && (
+              <button
+                onClick={onExitConversation}
+                style={{ fontSize: 11, fontWeight: 600, padding: '4px 9px', borderRadius: 6, border: `1px solid ${C.accent}`, background: 'transparent', color: C.accent, cursor: 'pointer', whiteSpace: 'nowrap' }}
+              >
+                Go to Session
+              </button>
+            )}
+          </div>
+        )}
         {readOnly && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: alpha(C.warning, 6), border: `1px solid ${alpha(C.warning, 27)}`, borderRadius: 8, padding: '7px 10px' }}>
             <Lock size={12} color={C.warning} />

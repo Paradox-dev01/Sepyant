@@ -24,6 +24,8 @@ import {
   type QaDocument,
 } from '@/lib/qa-mock/documents';
 import { copyText, downloadText, relTime, useMockStore } from '@/lib/mock-store';
+import { useDocuments } from '@/lib/real-data';
+import { DEV_BYPASS } from '@/lib/dev-bypass';
 import { toast } from '@/components/shell/Toast';
 import AppShell from '@/components/shell/AppShell';
 import {
@@ -92,7 +94,7 @@ export default function DocumentsView({ scope, userEmail, projects }: { scope: D
   const config = SCOPE_CONFIG[scope];
   const ScopeIcon = config.icon;
 
-  const [docs, setDocs] = useMockStore<QaDocument[]>(DOCUMENTS_KEY, DOCUMENTS_SEED);
+  const [docs, setDocs] = useDocuments(); // [BACKEND] real documents outside dev bypass
   const [query, setQuery] = useState('');
   const [projectFilter, setProjectFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
@@ -179,6 +181,7 @@ export default function DocumentsView({ scope, userEmail, projects }: { scope: D
   return (
     <AppShell activeView={scope} userEmail={userEmail} projects={projects}>
       <PageHeader
+        demo={DEV_BYPASS}
         icon={<ScopeIcon size={17} />}
         title={config.title}
         description={config.description}

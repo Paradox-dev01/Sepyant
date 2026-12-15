@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabase/server';
 import { DEV_BYPASS, DEV_USER, getDevProjects } from '@/lib/dev-bypass';
 import { loadDevStoreOnce } from '@/lib/dev-store-persistence';
 import QualityDashboard from '@/components/dashboard/QualityDashboard';
+import { buildDashboardData } from '@/lib/server/dashboard';
 
 // ============================================================================
 // [DASHBOARD] AI Test Quality Dashboard route.
@@ -39,5 +40,11 @@ export default async function DashboardPage() {
     .select('id, name, archived, locked')
     .order('created_at', { ascending: false });
 
-  return <QualityDashboard projects={projects || []} userEmail={user.email || ''} />;
+  // [BACKEND] real numbers from the user's projects (archived ones excluded)
+  const realData = await buildDashboardData(
+    supabase,
+    (projects || []).filter((p: any) => !p.archived).map((p) => ({ id: p.id, name: p.name }))
+  );
+
+  return <QualityDashboard projects={projects || []} userEmail={user.email || ''} realData={realData} />;
 }

@@ -52,11 +52,14 @@ export function PageHeader({
   title,
   description,
   right,
+  demo = true,
 }: {
   icon: React.ReactNode;
   title: string;
   description: string;
   right?: React.ReactNode;
+  /** [BACKEND] false hides the DEMO DATA chip on pages that show real data */
+  demo?: boolean;
 }) {
   return (
     <header style={{ marginBottom: 22 }}>
@@ -65,7 +68,7 @@ export function PageHeader({
           <div style={{ display: 'flex', alignItems: 'center', gap: 9, flexWrap: 'wrap' }}>
             <span style={{ color: C.accent, display: 'flex' }}>{icon}</span>
             <h1 style={{ fontSize: 18, fontWeight: 700, color: C.fg, letterSpacing: '-0.01em', margin: 0 }}>{title}</h1>
-            <DemoChip />
+            {demo && <DemoChip />}
           </div>
           <p style={{ fontSize: 12.5, color: C.fgMuted, margin: '6px 0 0', lineHeight: 1.5, maxWidth: 640 }}>{description}</p>
         </div>

@@ -12,8 +12,8 @@
 //
 // [BACKEND] Outside DEV_BYPASS, files are really uploaded to Supabase Storage
 // (bucket project-files, path <project_id>/...) through
-// /api/projects/:id/files, and the list comes from storage. URLs are still
-// kept in the browser store (no backend table for them yet).
+// /api/projects/:id/files, and the list comes from storage. URLs are saved
+// in public.project_links through /api/projects/:id/links (never fetched).
 // ============================================================================
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -52,11 +52,31 @@ export default function ResourcesDrawer({
 
   // [BACKEND] Real mode: files live in Supabase Storage; URLs stay local.
   const [serverFiles, setServerFiles] = useState<ProjectResource[]>([]);
+  const [serverLinks, setServerLinks] = useState<ProjectResource[]>([]);
   const loadServerFiles = useCallback(async () => {
     if (DEV_BYPASS) return;
     try {
-      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/files`);
+      const [res, linkRes] = await Promise.all([
+        fetch(`/api/projects/${encodeURIComponent(projectId)}/files`),
+        fetch(`/api/projects/${encodeURIComponent(projectId)}/links`),
+      ]);
       const data = await res.json();
+      const linkData = await linkRes.json();
+      if (linkRes.ok) {
+        setServerLinks(
+          (linkData.links || []).map((l: { id: string; url: string; category: ResourceCategory; note: string | null; created_at: string }) => ({
+            id: `lnk:${l.id}`,
+            projectId,
+            kind: 'url' as const,
+            name: l.url,
+            url: l.url,
+            category: l.category,
+            addedAt: l.created_at,
+            addedBy: demoUser,
+            note: l.note || undefined,
+          }))
+        );
+      } else toast(linkData.error || 'Could not load project links.', 'error');
       if (!res.ok) {
         toast(data.error || 'Could not load project files.', 'error');
         return;
@@ -81,7 +101,7 @@ export default function ResourcesDrawer({
   useEffect(() => {
     void loadServerFiles();
   }, [loadServerFiles]);
-  const shown = DEV_BYPASS ? resources : [...serverFiles, ...resources.filter((r) => r.kind === 'url')];
+  const shown = DEV_BYPASS ? resources : [...serverFiles, ...serverLinks];
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [addingUrl, setAddingUrl] = useState(false);
@@ -149,13 +169,40 @@ export default function ResourcesDrawer({
     setBusy(false);
   }
 
-  function addUrl() {
+  async function addUrl() {
     const normalized = normalizeUrl(urlDraft);
     if (!normalized) {
       setUrlError('Enter a valid URL (e.g. https://staging.example.com)');
       return;
     }
     setUrlError('');
+    if (!DEV_BYPASS) {
+      // [BACKEND] save the link in public.project_links
+      if (busy) return; // Enter + click must not save twice
+      setBusy(true);
+      try {
+        const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/links`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: normalized, category: guessCategory(normalized) }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setUrlError(data.error || 'Could not save the link.');
+          return;
+        }
+        toast('URL saved to project resources (stored only — nothing is fetched)', 'success');
+      } catch {
+        setUrlError('Network error while saving the link.');
+        return;
+      } finally {
+        setBusy(false);
+      }
+      setUrlDraft('');
+      setAddingUrl(false);
+      await loadServerFiles();
+      return;
+    }
     const now = new Date().toISOString();
     setProjectResources([
       {
@@ -177,6 +224,22 @@ export default function ResourcesDrawer({
   }
 
   async function remove(id: string) {
+    if (id.startsWith('lnk:')) {
+      // [BACKEND] remove a saved link
+      try {
+        const res = await fetch(
+          `/api/projects/${encodeURIComponent(projectId)}/links?linkId=${encodeURIComponent(id.slice(4))}`,
+          { method: 'DELETE' }
+        );
+        const data = await res.json();
+        if (!res.ok) toast(data.error || 'Could not remove the link.', 'error');
+        else toast('Link removed', 'info');
+      } catch {
+        toast('Network error while removing the link.', 'error');
+      }
+      await loadServerFiles();
+      return;
+    }
     if (id.startsWith('srv:')) {
       // [BACKEND] delete from Supabase Storage
       try {
@@ -284,14 +347,14 @@ export default function ResourcesDrawer({
                   setUrlError('');
                 }}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') addUrl();
+                  if (e.key === 'Enter') void addUrl();
                   if (e.key === 'Escape') setAddingUrl(false);
                 }}
                 placeholder="https://staging.example.com"
                 aria-label="Resource URL"
                 style={{ flex: 1, minWidth: 0, padding: '6px 10px', borderRadius: 6, border: `1px solid ${urlError ? C.danger : C.border}`, background: C.surface, color: C.fg, fontSize: 12, outline: 'none' }}
               />
-              <Button small variant="primary" onClick={addUrl} ariaLabel="Add URL to project resources">
+              <Button small variant="primary" onClick={() => void addUrl()} ariaLabel="Add URL to project resources">
                 Add
               </Button>
             </div>
@@ -300,7 +363,7 @@ export default function ResourcesDrawer({
           <div style={{ fontSize: 10.5, color: C.fgMuted, lineHeight: 1.5 }}>
             {DEV_BYPASS
               ? 'Saved once, reusable in every conversation and in generation context. Files stay in your browser (demo) — no upload; URLs are validated for format only, never fetched.'
-              : 'Files are uploaded securely to this project (max 10 MB each). URLs are saved in this browser for now and are not fetched.'}
+              : 'Files are uploaded securely to this project (max 10 MB each). URLs are saved to the project and are never fetched.'}
           </div>
         </div>
 
