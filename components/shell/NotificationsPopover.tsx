@@ -12,6 +12,7 @@ import { useRouter } from 'next/navigation';
 import { AtSign, Bell, CheckCheck, MessageSquare, ShieldCheck, UserPlus, Info } from 'lucide-react';
 import { C, alpha } from '@/lib/theme';
 import { useMockStore, relTime } from '@/lib/mock-store';
+import { useNotifications } from '@/lib/real-data';
 import { NOTIFICATIONS_KEY, NOTIFICATIONS_SEED, type MockNotification, type NotificationKind } from '@/lib/qa-mock/notifications';
 import { Avatar } from './bits';
 
@@ -24,7 +25,7 @@ const KIND_ICON: Record<NotificationKind, { Icon: typeof Bell; color: string; la
 };
 
 export function useUnreadNotifications(): { count: number; notifications: MockNotification[]; markAllRead: () => void } {
-  const [notifications, setNotifications] = useMockStore<MockNotification[]>(NOTIFICATIONS_KEY, NOTIFICATIONS_SEED);
+  const [notifications, setNotifications] = useNotifications(); // [BACKEND] real notifications outside dev bypass
   const count = notifications.filter((n) => !n.read).length;
   const markAllRead = () => setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
   return { count, notifications, markAllRead };

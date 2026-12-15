@@ -45,6 +45,7 @@ import {
   type TestPlanContent,
 } from '@/lib/qa-mock/documents';
 import { copyText, downloadText, relTime, uid, useMockStore } from '@/lib/mock-store';
+import { useDocuments } from '@/lib/real-data';
 import { toast } from '@/components/shell/Toast';
 import AppShell from '@/components/shell/AppShell';
 import {
@@ -890,7 +891,7 @@ function RegressionEditor({ value, onChange }: { value: RegressionReportContent;
 
 export default function DocumentDetail({ id, userEmail, projects }: { id: string; userEmail: string; projects: { id: string; name: string }[] }) {
   const router = useRouter();
-  const [docs, setDocs] = useMockStore<QaDocument[]>(DOCUMENTS_KEY, DOCUMENTS_SEED);
+  const [docs, setDocs, docsMeta] = useDocuments(); // [BACKEND] real documents outside dev bypass
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<QaDocument | null>(null);
   const [comment, setComment] = useState('');
@@ -903,6 +904,15 @@ export default function DocumentDetail({ id, userEmail, projects }: { id: string
   }, [docs]);
 
   const doc = docs.find((d) => d.id === id);
+
+  // [BACKEND] still loading from the server: don't flash "not found"
+  if (!doc && !docsMeta.loaded) {
+    return (
+      <AppShell activeView="reports" userEmail={userEmail} projects={projects}>
+        <div style={{ padding: 40, fontSize: 13, color: C.fgMuted }}>Loading document…</div>
+      </AppShell>
+    );
+  }
 
   if (!doc) {
     return (

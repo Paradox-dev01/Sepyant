@@ -29,7 +29,7 @@ export default async function DocumentPage({ params }: { params: Promise<{ id: s
 
   if (!user) redirect('/login');
 
-  const { data: projects } = await supabase.from('projects').select('id, name').order('created_at', { ascending: false });
+  const { data: projects } = await supabase.from('projects').select('id, name, archived, locked').order('created_at', { ascending: false });
 
   return <DocumentDetail id={id} userEmail={user.email || ''} projects={projects || []} />;
 }

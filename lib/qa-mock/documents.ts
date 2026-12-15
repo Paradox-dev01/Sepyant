@@ -126,6 +126,7 @@ export type QaDocument = {
   type: DocType;
   title: string;
   project: string; // display name
+  projectId?: string; // [BACKEND] real project id (set outside the demo)
   status: DocStatus;
   owner: string; // display name
   updatedAt: string; // ISO

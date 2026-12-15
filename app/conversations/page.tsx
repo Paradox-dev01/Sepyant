@@ -25,7 +25,7 @@ export default async function ConversationsPage() {
 
   if (!user) redirect('/login');
 
-  const { data: projects } = await supabase.from('projects').select('id, name').order('created_at', { ascending: false });
+  const { data: projects } = await supabase.from('projects').select('id, name, archived, locked').order('created_at', { ascending: false });
 
   return <ConversationsView userEmail={user.email || ''} projects={projects || []} />;
 }

@@ -1,6 +1,8 @@
 'use client';
 
 import { useState, useCallback, useEffect, useMemo } from 'react';
+import { DEV_BYPASS } from '@/lib/dev-bypass';
+import { useDocuments } from '@/lib/real-data';
 import { ClipboardList, FolderOpen, History, LayoutDashboard, Lock, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { C, alpha } from '@/lib/theme';
 import AppSidebar from '@/components/workspace/AppSidebar';
@@ -298,8 +300,30 @@ export default function Workspace({
   const [resourceMap, setResourceMap] = useMockStore<Record<string, ProjectResource[]>>(RESOURCES_KEY, RESOURCES_SEED);
   const [resourcesOpen, setResourcesOpen] = useState(false);
   // [SEPYANT 2.1] QA library store — "Save to project" files generated outputs here.
-  const [docs, setDocs] = useMockStore<QaDocument[]>(DOCUMENTS_KEY, DOCUMENTS_SEED);
+  const [docs, setDocs] = useDocuments(); // [BACKEND] real documents outside dev bypass
   const projectResources = useMemo<ProjectResource[]>(() => resourceMap[project.id] || resourcesSeedFor(project.id) || [], [resourceMap, project.id]);
+  // [BACKEND] Real mode: files (Supabase Storage) and links (project_links)
+  // come from the server, so the counters use those stored totals. Refreshed whenever the
+  // resources panel closes (after uploads/deletes).
+  const [storedFileCount, setStoredFileCount] = useState<number | null>(null);
+  useEffect(() => {
+    if (DEV_BYPASS || resourcesOpen) return;
+    let cancelled = false;
+    Promise.all([
+      fetch(`/api/projects/${encodeURIComponent(project.id)}/files`).then((r) => (r.ok ? r.json() : null)),
+      fetch(`/api/projects/${encodeURIComponent(project.id)}/links`).then((r) => (r.ok ? r.json() : null)),
+    ])
+      .then(([f, l]) => {
+        if (!cancelled && f?.files) setStoredFileCount(f.files.length + (l?.links?.length || 0));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [project.id, resourcesOpen]);
+  const resourceTotal = DEV_BYPASS || storedFileCount === null
+    ? projectResources.length
+    : storedFileCount; // files + saved links
   // [SEPYANT 2.2] project conversations — the AI panel can reopen any of
   // them with full history; new conversations created here nest under this
   // project in the sidebar and on /conversations.
@@ -573,7 +597,7 @@ export default function Workspace({
     const output = msg?.output;
     if (!output) return null;
     const doc = buildGeneratedDoc(output, { id: uid('doc'), project: project.name, owner: userEmail });
-    setDocs((prev) => [doc, ...prev]);
+    setDocs((prev) => [{ ...doc, projectId: project.id } as QaDocument, ...prev]);
     setMessages((prev) => prev.map((m, i) => (i === messageIndex ? { ...m, outputDocId: doc.id } : m)));
     toast(`Saved to ${project.name} — find it under the matching QA library section`, 'success');
     return doc.id;
@@ -676,15 +700,28 @@ export default function Workspace({
             paddingTop: 8,
           }}
         >
-          {!navCollapsed && (
-            <div style={{ padding: '4px 12px 6px', fontSize: 10, fontWeight: 600, letterSpacing: '0.07em', textTransform: 'uppercase', color: C.fgMuted, fontFamily: 'var(--font-mono)' }}>
-              Project
-            </div>
-          )}
+          {/* [UI FIX] header row: "Project" label + collapse button at the top */}
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: navCollapsed ? 'center' : 'space-between', padding: navCollapsed ? '0 0 6px' : '0 6px 6px 12px' }}>
+            {!navCollapsed && (
+              <span style={{ fontSize: 10, fontWeight: 600, letterSpacing: '0.07em', textTransform: 'uppercase', color: C.fgMuted, fontFamily: 'var(--font-mono)' }}>
+                Project
+              </span>
+            )}
+            <button
+              onClick={() => setNavCollapsed((v) => !v)}
+              title={navCollapsed ? 'Expand project navigation' : 'Collapse project navigation'}
+              aria-label={navCollapsed ? 'Expand project navigation' : 'Collapse project navigation'}
+              style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 26, height: 26, borderRadius: 6, border: 'none', background: 'transparent', color: C.fgMuted, cursor: 'pointer' }}
+              onMouseEnter={(e) => (e.currentTarget.style.background = C.surface2)}
+              onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+            >
+              {navCollapsed ? <PanelLeftOpen size={14} /> : <PanelLeftClose size={14} />}
+            </button>
+          </div>
           {[
             { key: 'overview', label: 'Overview', Icon: LayoutDashboard, count: null as number | null, onClick: () => setSection('overview') },
             { key: 'artifacts', label: 'Test plans & cases', Icon: ClipboardList, count: artifacts.length, onClick: () => setSection('artifacts') },
-            { key: 'resources', label: 'Files & resources', Icon: FolderOpen, count: projectResources.length, onClick: () => { setSection('artifacts'); setResourcesOpen(true); } },
+            { key: 'resources', label: 'Files & resources', Icon: FolderOpen, count: resourceTotal, onClick: () => { setSection('artifacts'); setResourcesOpen(true); } },
             { key: 'history', label: 'Chat history', Icon: History, count: projectConversations.length, onClick: () => { setChatVisible(true); setHistorySignal((s) => s + 1); } },
           ].map(({ key, label, Icon, count, onClick }) => {
             const active = (key === 'overview' && section === 'overview') || (key === 'artifacts' && section === 'artifacts');
@@ -726,16 +763,6 @@ export default function Workspace({
               </button>
             );
           })}
-          <div style={{ flex: 1 }} />
-          <button
-            onClick={() => setNavCollapsed((v) => !v)}
-            title={navCollapsed ? 'Expand project navigation' : 'Collapse project navigation'}
-            aria-label={navCollapsed ? 'Expand project navigation' : 'Collapse project navigation'}
-            style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, margin: 6, padding: '6px 0', borderRadius: 6, border: 'none', background: 'transparent', color: C.fgMuted, cursor: 'pointer' }}
-          >
-            {navCollapsed ? <PanelLeftOpen size={13} /> : <PanelLeftClose size={13} />}
-            {!navCollapsed && <span style={{ fontSize: 10.5 }}>Collapse</span>}
-          </button>
         </nav>
 
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0 }}>
@@ -753,7 +780,7 @@ export default function Workspace({
             <button
               onClick={() => setResourcesOpen(true)}
               title="Project resources — files and URLs reusable across conversations"
-              aria-label={`Project resources (${projectResources.length})`}
+              aria-label={`Project resources (${resourceTotal})`}
               style={{
                 marginLeft: 'auto',
                 display: 'inline-flex',
@@ -772,7 +799,7 @@ export default function Workspace({
             >
               <FolderOpen size={12} />
               Resources
-              <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9.5, color: C.fgMuted, border: `1px solid ${C.border}`, borderRadius: 999, padding: '0 5px' }}>{projectResources.length}</span>
+              <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9.5, color: C.fgMuted, border: `1px solid ${C.border}`, borderRadius: 999, padding: '0 5px' }}>{resourceTotal}</span>
             </button>
           </div>
           {section === 'overview' ? (
@@ -783,7 +810,7 @@ export default function Workspace({
               caseCount={artifacts.reduce((n, a) => n + (a.cases?.length || 0), 0)}
               approvedCount={artifacts.reduce((n, a) => n + (a.cases?.filter((c) => c.reviewStatus === 'approved').length || 0), 0)}
               conversationCount={projectConversations.length}
-              resourceCount={projectResources.length}
+              resourceCount={resourceTotal}
               locked={projectLocked}
               onOpenArtifacts={() => setSection('artifacts')}
               onOpenHistory={() => { setChatVisible(true); setHistorySignal((s) => s + 1); }}

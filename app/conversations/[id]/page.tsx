@@ -26,7 +26,7 @@ export default async function ConversationPage({ params }: { params: Promise<{ i
 
   if (!user) redirect('/login');
 
-  const { data: projects } = await supabase.from('projects').select('id, name').order('created_at', { ascending: false });
+  const { data: projects } = await supabase.from('projects').select('id, name, archived, locked').order('created_at', { ascending: false });
 
   return <ConversationThread id={id} userEmail={user.email || ''} projects={projects || []} />;
 }

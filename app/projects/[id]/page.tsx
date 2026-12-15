@@ -36,7 +36,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
 
   const { data: project } = await supabase
     .from('projects')
-    .select('id, name')
+    .select('id, name, description, archived, locked')
     .eq('id', id)
     .single();
 
@@ -44,7 +44,7 @@ export default async function ProjectPage({ params }: { params: Promise<{ id: st
 
   const { data: allProjects } = await supabase
     .from('projects')
-    .select('id, name')
+    .select('id, name, archived, locked')
     .order('created_at', { ascending: false });
 
   const { data: testPlans } = await supabase

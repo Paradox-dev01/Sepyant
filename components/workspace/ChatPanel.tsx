@@ -31,6 +31,7 @@ import { ConversationMenu } from '@/components/conversations/ConversationManage'
 import { Chip } from '@/components/shell/bits';
 import { relTime } from '@/lib/mock-store';
 import { CURRENT_AI_SETUP } from '@/lib/ai/model-info';
+import { DEV_BYPASS } from '@/lib/dev-bypass';
 
 /** Pretty display label for the configured default model (composer pill). */
 function modelDisplayLabel(): string {
@@ -118,6 +119,28 @@ export default function ChatPanel({
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [resourceIds, setResourceIds] = useState<string[]>([]);
   const [dragOver, setDragOver] = useState(false);
+  // [UI FIX] vertical split between messages (top) and composer (bottom).
+  // null = natural height; drag the handle to resize, double-click to reset.
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [composerH, setComposerH] = useState<number | null>(null);
+  function startComposerResize(e: React.MouseEvent) {
+    e.preventDefault();
+    const panel = panelRef.current;
+    if (!panel) return;
+    const onMove = (ev: MouseEvent) => {
+      const rect = panel.getBoundingClientRect();
+      const h = rect.bottom - ev.clientY;
+      setComposerH(Math.max(140, Math.min(rect.height - 140, h)));
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      document.body.style.cursor = '';
+    };
+    document.body.style.cursor = 'row-resize';
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  }
   // [SEPYANT 2.2] project chat history panel
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyQuery, setHistoryQuery] = useState('');
@@ -206,6 +229,7 @@ export default function ChatPanel({
 
   return (
     <div
+      ref={panelRef}
       style={{ display: 'flex', flexDirection: 'column', height: '100%', background: C.sidebar, position: 'relative' }}
       onDragOver={(e) => {
         e.preventDefault();
@@ -325,7 +349,7 @@ export default function ChatPanel({
         </div>
       )}
 
-      <div style={{ flex: 1, overflowY: 'auto', padding: '16px 14px', display: 'flex', flexDirection: 'column', gap: 18 }}>
+      <div style={{ flex: 1, minHeight: 120, overflowY: 'auto', padding: '16px 14px', display: 'flex', flexDirection: 'column', gap: 18 }}>
         {/* [SEPYANT 2.2] conversation view — the reopened conversation renders
             its persisted messages; the session chat below stays untouched. */}
         {convActive ? (
@@ -412,6 +436,20 @@ export default function ChatPanel({
         <div ref={bottomRef} />
       </div>
 
+      {/* [UI FIX] drag handle: resize the composer area vertically */}
+      <div
+        role="separator"
+        aria-orientation="horizontal"
+        aria-label="Resize chat input area (double-click to reset)"
+        title="Drag to resize · double-click to reset"
+        onMouseDown={startComposerResize}
+        onDoubleClick={() => setComposerH(null)}
+        style={{ height: 7, flexShrink: 0, cursor: 'row-resize', display: 'flex', alignItems: 'center', justifyContent: 'center', borderTop: `1px solid ${C.border}` }}
+      >
+        <span style={{ width: 36, height: 3, borderRadius: 3, background: C.border }} />
+      </div>
+
+      <div style={{ flexShrink: 0, height: composerH ?? undefined, maxHeight: composerH ? undefined : '65%', overflowY: 'auto', display: 'flex', flexDirection: 'column' }}>
       {!convActive && (
         <div style={{ padding: '6px 14px 0', display: 'flex', flexWrap: 'wrap', gap: 5 }}>
           {QUICK_PROMPTS.map((p) => (
@@ -430,6 +468,23 @@ export default function ChatPanel({
       )}
 
       <div style={{ padding: '10px 14px 14px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {/* [BACKEND] Saved chats are still demo (AI phase). Real generation
+            (saved test plans, bug reports, notifications) runs in Session. */}
+        {convActive && !DEV_BYPASS && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: alpha(C.accent, 8), border: `1px solid ${alpha(C.accent, 30)}`, borderRadius: 8, padding: '7px 10px' }}>
+            <span style={{ fontSize: 11, color: C.fgDim, flex: 1, lineHeight: 1.45 }}>
+              Saved chats are demo for now — nothing here is saved to the project. Use Session to generate real test plans and documents.
+            </span>
+            {onExitConversation && (
+              <button
+                onClick={onExitConversation}
+                style={{ fontSize: 11, fontWeight: 600, padding: '4px 9px', borderRadius: 6, border: `1px solid ${C.accent}`, background: 'transparent', color: C.accent, cursor: 'pointer', whiteSpace: 'nowrap' }}
+              >
+                Go to Session
+              </button>
+            )}
+          </div>
+        )}
         {readOnly && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: alpha(C.warning, 6), border: `1px solid ${alpha(C.warning, 27)}`, borderRadius: 8, padding: '7px 10px' }}>
             <Lock size={12} color={C.warning} />
@@ -641,6 +696,7 @@ export default function ChatPanel({
               Change in Settings
             </a>
           </div>
+          {DEV_BYPASS ? (
           <div>
             Demo workspace — files and URLs stay in your browser; generation is simulated.{' '}
             {convActive
@@ -648,7 +704,13 @@ export default function ChatPanel({
               : 'Session chat clears when you reload; project conversations persist in this browser.'}{' '}
             Connect the backend for real uploads, URL fetching and AI analysis.
           </div>
+          ) : (
+          <div>
+            Test Plan and Test Cases are generated by AI and saved to the project. Other output types use sample content for now (saving them to the project is real). Chat history stays in this browser until the AI phase.
+          </div>
+          )}
         </div>
+      </div>
       </div>
     </div>
   );

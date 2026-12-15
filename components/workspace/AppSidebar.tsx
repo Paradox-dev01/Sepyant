@@ -35,6 +35,7 @@ import {
   FileText,
   Gauge,
   LayoutGrid,
+  LogOut,
   Lock,
   MessageSquare,
   Pin,
@@ -45,6 +46,7 @@ import {
 } from 'lucide-react';
 import { C, alpha } from '@/lib/theme';
 import { DEV_BYPASS } from '@/lib/dev-bypass';
+import { createClient } from '@/lib/supabase/client';
 import CommandPalette from '@/components/shell/CommandPalette';
 import NotificationsPopover, { useUnreadNotifications } from '@/components/shell/NotificationsPopover';
 import ToastHost from '@/components/shell/Toast';
@@ -93,7 +95,7 @@ const NAV_GROUPS: NavGroup[] = [
     id: 'workspace',
     label: 'Workspace',
     items: [
-      { key: 'projects', label: 'All projects', href: '/projects', Icon: LayoutGrid },
+      { key: 'projects', label: 'All projects', href: '/projects/all', Icon: LayoutGrid },
       { key: 'conversations', label: 'Conversations', href: '/conversations', Icon: MessageSquare },
       { key: 'dashboard', label: 'Quality analytics', href: '/dashboard', Icon: Gauge },
     ],
@@ -505,6 +507,22 @@ export default function AppSidebar({
                   {unreadCount > 9 ? '9+' : unreadCount}
                 </span>
               )}
+            </button>
+            {/* [AUTH] Sign out — same behaviour as Settings > Sign out. */}
+            <button
+              role="menuitem"
+              onClick={async () => {
+                setProfileOpen(false);
+                if (!DEV_BYPASS) await createClient().auth.signOut();
+                router.push('/login');
+                router.refresh();
+              }}
+              style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 9, textAlign: 'left', padding: '8px 10px', borderRadius: 6, border: 'none', background: 'transparent', color: C.fgDim, cursor: 'pointer', fontSize: 12.5 }}
+              onMouseEnter={(e) => (e.currentTarget.style.background = alpha(C.border, 50))}
+              onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+            >
+              <LogOut size={13} strokeWidth={1.8} />
+              <span style={{ flex: 1 }}>Sign out</span>
             </button>
           </div>
         )}

@@ -170,12 +170,17 @@ function DeltaChip({ delta }: { delta: number }) {
 export default function QualityDashboard({
   projects,
   userEmail,
+  realData,
 }: {
   projects: { id: string; name: string }[];
   userEmail: string;
+  /** [BACKEND] real per-project data (outside dev bypass); demo dataset otherwise */
+  realData?: DashboardProjectData[];
 }) {
   const router = useRouter();
-  const [projectId, setProjectId] = useState(DASHBOARD_PROJECTS[0].id);
+  const datasets = realData && realData.length > 0 ? realData : DASHBOARD_PROJECTS;
+  const isReal = !!realData && realData.length > 0;
+  const [projectId, setProjectId] = useState(datasets[0].id);
   const [range, setRange] = useState<RangeKey>(30);
   const [tab, setTab] = useState<TabKey>('overview');
   const [gapFilter, setGapFilter] = useState<GapFilter>('all');
@@ -189,7 +194,7 @@ export default function QualityDashboard({
     if (window.innerWidth < 1024) setSidebarVisible(false);
   }, []);
 
-  const data: DashboardProjectData = DASHBOARD_PROJECTS.find((p) => p.id === projectId) ?? DASHBOARD_PROJECTS[0];
+  const data: DashboardProjectData = datasets.find((p) => p.id === projectId) ?? datasets[0];
 
   const series = useMemo(() => data.daily.slice(-range), [data, range]);
   const prevPoint = data.daily.length > range ? data.daily[data.daily.length - range - 1] : null;
@@ -266,15 +271,19 @@ export default function QualityDashboard({
                 <div style={{ display: 'flex', alignItems: 'center', gap: 9, flexWrap: 'wrap' }}>
                   <Sparkles size={17} color={C.ai} />
                   <h1 style={{ fontSize: 18, fontWeight: 700, color: C.fg, letterSpacing: '-0.01em', margin: 0 }}>Test Quality Dashboard</h1>
+                  {!isReal && (
                   <span
                     title="Static demo dataset — no backend calls"
                     style={{ fontSize: 9, fontWeight: 700, letterSpacing: '0.08em', color: C.warning, border: `1px solid ${alpha(C.warning, 33)}`, background: alpha(C.warning, 7), padding: '2px 6px', borderRadius: 4 }}
                   >
                     DEMO DATA
                   </span>
+                  )}
                 </div>
                 <p style={{ fontSize: 12, color: C.fgMuted, marginTop: 6, marginBottom: 0 }}>
-                  AI test quality overview for your generated suites · mock dataset, not connected to the backend
+                  {isReal
+                    ? 'Test quality overview for your generated suites · live data from your projects'
+                    : 'AI test quality overview for your generated suites · mock dataset, not connected to the backend'}
                 </p>
               </div>
 
@@ -311,7 +320,7 @@ export default function QualityDashboard({
                   aria-label="Dashboard project"
                   style={{ background: C.surface, color: C.fg, border: `1px solid ${C.border}`, borderRadius: 7, padding: '7px 10px', fontSize: 12.5, outline: 'none', cursor: 'pointer' }}
                 >
-                  {DASHBOARD_PROJECTS.map((p) => (
+                  {datasets.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name}
                     </option>
@@ -553,7 +562,9 @@ export default function QualityDashboard({
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <Sparkles size={14} color={C.ai} />
                     <span style={{ fontSize: 12, color: C.fgMuted }}>
-                      Simulated AI insights generated from the demo dataset. Connect a real backend to refresh them against live project data.
+                      {isReal
+                        ? 'Rule-based suggestions calculated from your live project data.'
+                        : 'Simulated AI insights generated from the demo dataset. Connect a real backend to refresh them against live project data.'}
                     </span>
                   </div>
                   {dismissed.size > 0 && (
@@ -644,7 +655,7 @@ export default function QualityDashboard({
                           {queued.has(rec.id) ? (
                             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: C.success }}>
                               <CheckCircle2 size={13} />
-                              Queued in demo — connect the backend to run real generation
+                              {isReal ? 'Noted — act on it from the project workspace' : 'Queued in demo — connect the backend to run real generation'}
                             </span>
                           ) : (
                             <span style={{ display: 'inline-flex', gap: 8 }}>
