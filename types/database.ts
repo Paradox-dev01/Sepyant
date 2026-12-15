@@ -10,7 +10,7 @@ export type Database = {
   // Allows to automatically instantiate createClient with right options
   // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
   __InternalSupabase: {
-    PostgrestVersion: "14.18"
+    PostgrestVersion: "17.1"
   }
   graphql_public: {
     Tables: {
@@ -181,24 +181,30 @@ export type Database = {
       }
       projects: {
         Row: {
+          archived: boolean
           created_at: string
           description: string | null
           id: string
+          locked: boolean
           name: string
           owner_id: string
         }
         ComputedFields: never
         Insert: {
+          archived?: boolean
           created_at?: string
           description?: string | null
           id?: string
+          locked?: boolean
           name: string
           owner_id: string
         }
         Update: {
+          archived?: boolean
           created_at?: string
           description?: string | null
           id?: string
+          locked?: boolean
           name?: string
           owner_id?: string
         }

@@ -36,7 +36,7 @@ export default async function DashboardPage() {
 
   const { data: projects } = await supabase
     .from('projects')
-    .select('id, name')
+    .select('id, name, archived, locked')
     .order('created_at', { ascending: false });
 
   return <QualityDashboard projects={projects || []} userEmail={user.email || ''} />;

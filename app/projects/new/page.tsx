@@ -29,7 +29,7 @@ export default async function NewProjectPage() {
 
   const { data: projects } = await supabase
     .from('projects')
-    .select('id, name')
+    .select('id, name, archived, locked')
     .order('created_at', { ascending: false });
 
   return <CreateProjectScreen userEmail={user.email || ''} projects={projects || []} />;

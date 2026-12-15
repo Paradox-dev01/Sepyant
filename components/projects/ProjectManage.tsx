@@ -6,9 +6,8 @@
 // tree and the projects dashboard, plus the API-backed actions.
 //
 // In DEV_BYPASS mode the actions mutate the dev store through the dev-only
-// /api/dev/projects PATCH/DELETE endpoints. Without the bypass (real
-// Supabase mode) project lifecycle columns are not wired yet, so the extra
-// actions render disabled and explain why — no fake success is ever shown.
+// /api/dev/projects PATCH/DELETE endpoints. In real Supabase mode they call
+// /api/projects/:id (PATCH rename/archive/lock, DELETE incl. storage files).
 // ============================================================================
 
 import { useState } from 'react';
@@ -36,10 +35,10 @@ export function useProjectActions() {
     successMsg?: string
   ): Promise<boolean> {
     try {
-      const res = await fetch('/api/dev/projects', {
+      const res = await fetch(DEV_BYPASS ? '/api/dev/projects' : `/api/projects/${encodeURIComponent(id)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, ...patch }),
+        body: JSON.stringify(DEV_BYPASS ? { id, ...patch } : patch),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -72,7 +71,10 @@ export function useProjectActions() {
      *  Chats first so no message history is lost. */
     async deleteProject(id: string): Promise<boolean> {
       try {
-        const res = await fetch(`/api/dev/projects?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+        const res = await fetch(
+          DEV_BYPASS ? `/api/dev/projects?id=${encodeURIComponent(id)}` : `/api/projects/${encodeURIComponent(id)}`,
+          { method: 'DELETE' }
+        );
         const data = await res.json();
         if (!res.ok) {
           toast(data.error || 'Could not delete the project.', 'error');
@@ -96,7 +98,7 @@ export function ProjectMenu({ project, onOpen, align = 'right' }: { project: Pro
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState('');
   const [deleting, setDeleting] = useState(false);
-  const canManage = DEV_BYPASS;
+  const canManage = true; // real endpoints exist now (see useProjectActions)
   const locked = project.locked === true;
 
   return (

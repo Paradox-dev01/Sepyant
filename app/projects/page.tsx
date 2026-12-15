@@ -31,7 +31,7 @@ export default async function ProjectsPage() {
 
   const { data: projects } = await supabase
     .from('projects')
-    .select('id, name')
+    .select('id, name, archived, locked')
     .order('created_at', { ascending: false });
 
   return <WelcomeScreen userEmail={user.email || ''} projects={projects || []} />;

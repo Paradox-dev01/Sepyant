@@ -93,7 +93,7 @@ const NAV_GROUPS: NavGroup[] = [
     id: 'workspace',
     label: 'Workspace',
     items: [
-      { key: 'projects', label: 'All projects', href: '/projects', Icon: LayoutGrid },
+      { key: 'projects', label: 'All projects', href: '/projects/all', Icon: LayoutGrid },
       { key: 'conversations', label: 'Conversations', href: '/conversations', Icon: MessageSquare },
       { key: 'dashboard', label: 'Quality analytics', href: '/dashboard', Icon: Gauge },
     ],
