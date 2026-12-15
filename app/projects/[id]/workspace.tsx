@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useCallback, useEffect, useMemo } from 'react';
+import { DEV_BYPASS } from '@/lib/dev-bypass';
 import { ClipboardList, FolderOpen, History, LayoutDashboard, Lock, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { C, alpha } from '@/lib/theme';
 import AppSidebar from '@/components/workspace/AppSidebar';
@@ -300,6 +301,26 @@ export default function Workspace({
   // [SEPYANT 2.1] QA library store — "Save to project" files generated outputs here.
   const [docs, setDocs] = useMockStore<QaDocument[]>(DOCUMENTS_KEY, DOCUMENTS_SEED);
   const projectResources = useMemo<ProjectResource[]>(() => resourceMap[project.id] || resourcesSeedFor(project.id) || [], [resourceMap, project.id]);
+  // [BACKEND] Real mode: files live in Supabase Storage, so the counters use
+  // the stored file count plus the browser-kept URLs. Refreshed whenever the
+  // resources panel closes (after uploads/deletes).
+  const [storedFileCount, setStoredFileCount] = useState<number | null>(null);
+  useEffect(() => {
+    if (DEV_BYPASS || resourcesOpen) return;
+    let cancelled = false;
+    fetch(`/api/projects/${encodeURIComponent(project.id)}/files`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!cancelled && d?.files) setStoredFileCount(d.files.length);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [project.id, resourcesOpen]);
+  const resourceTotal = DEV_BYPASS || storedFileCount === null
+    ? projectResources.length
+    : storedFileCount + projectResources.filter((r) => r.kind === 'url').length;
   // [SEPYANT 2.2] project conversations — the AI panel can reopen any of
   // them with full history; new conversations created here nest under this
   // project in the sidebar and on /conversations.
@@ -684,7 +705,7 @@ export default function Workspace({
           {[
             { key: 'overview', label: 'Overview', Icon: LayoutDashboard, count: null as number | null, onClick: () => setSection('overview') },
             { key: 'artifacts', label: 'Test plans & cases', Icon: ClipboardList, count: artifacts.length, onClick: () => setSection('artifacts') },
-            { key: 'resources', label: 'Files & resources', Icon: FolderOpen, count: projectResources.length, onClick: () => { setSection('artifacts'); setResourcesOpen(true); } },
+            { key: 'resources', label: 'Files & resources', Icon: FolderOpen, count: resourceTotal, onClick: () => { setSection('artifacts'); setResourcesOpen(true); } },
             { key: 'history', label: 'Chat history', Icon: History, count: projectConversations.length, onClick: () => { setChatVisible(true); setHistorySignal((s) => s + 1); } },
           ].map(({ key, label, Icon, count, onClick }) => {
             const active = (key === 'overview' && section === 'overview') || (key === 'artifacts' && section === 'artifacts');
@@ -753,7 +774,7 @@ export default function Workspace({
             <button
               onClick={() => setResourcesOpen(true)}
               title="Project resources — files and URLs reusable across conversations"
-              aria-label={`Project resources (${projectResources.length})`}
+              aria-label={`Project resources (${resourceTotal})`}
               style={{
                 marginLeft: 'auto',
                 display: 'inline-flex',
@@ -772,7 +793,7 @@ export default function Workspace({
             >
               <FolderOpen size={12} />
               Resources
-              <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9.5, color: C.fgMuted, border: `1px solid ${C.border}`, borderRadius: 999, padding: '0 5px' }}>{projectResources.length}</span>
+              <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9.5, color: C.fgMuted, border: `1px solid ${C.border}`, borderRadius: 999, padding: '0 5px' }}>{resourceTotal}</span>
             </button>
           </div>
           {section === 'overview' ? (
@@ -783,7 +804,7 @@ export default function Workspace({
               caseCount={artifacts.reduce((n, a) => n + (a.cases?.length || 0), 0)}
               approvedCount={artifacts.reduce((n, a) => n + (a.cases?.filter((c) => c.reviewStatus === 'approved').length || 0), 0)}
               conversationCount={projectConversations.length}
-              resourceCount={projectResources.length}
+              resourceCount={resourceTotal}
               locked={projectLocked}
               onOpenArtifacts={() => setSection('artifacts')}
               onOpenHistory={() => { setChatVisible(true); setHistorySignal((s) => s + 1); }}
