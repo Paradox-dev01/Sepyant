@@ -5,7 +5,7 @@
 export const CURRENT_AI_SETUP = {
   provider: 'openrouter',
   providerLabel: 'OpenRouter (free tier models)',
-  model: 'meta-llama/llama-3.3-70b-instruct:free',
+  model: 'openrouter/free',
   // Honest status: the provider is configured in code, but real generation
   // only works when an API key is present in the server environment.
   statusNote:

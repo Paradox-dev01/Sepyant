@@ -32,12 +32,12 @@ const PROVIDERS: Record<string, AIProvider> = {
 const MODEL_ROUTING = {
   test_plan_generation: { provider: 'openrouter', model: CURRENT_AI_SETUP.model },
   test_case_generation: { provider: 'openrouter', model: CURRENT_AI_SETUP.model },
-  screenshot_analysis: { provider: 'openrouter', model: 'google/gemini-2.0-flash-exp:free' }, // vision-capable free model
-  application_understanding: { provider: 'openrouter', model: 'google/gemini-2.0-flash-exp:free' },
+  screenshot_analysis: { provider: 'openrouter', model: 'openrouter/free' }, // vision-capable free model
+  application_understanding: { provider: 'openrouter', model: 'openrouter/free' },
   copilot_chat: { provider: 'openrouter', model: CURRENT_AI_SETUP.model },
   defect_analysis: { provider: 'openrouter', model: CURRENT_AI_SETUP.model },
-  quick_edit: { provider: 'openrouter', model: 'qwen/qwen-2.5-72b-instruct:free' },
-  summarization: { provider: 'openrouter', model: 'qwen/qwen-2.5-72b-instruct:free' },
+  quick_edit: { provider: 'openrouter', model: 'openrouter/free' },
+  summarization: { provider: 'openrouter', model: 'openrouter/free' },
 } as const;
 
 type TaskType = keyof typeof MODEL_ROUTING;

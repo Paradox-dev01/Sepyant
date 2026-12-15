@@ -1,8 +1,32 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
 import { createClient, createAdminClient } from '@/lib/supabase/server';
 import { generateText } from '@/lib/ai/orchestrator';
 import { DEV_BYPASS, buildMockCopilotReply, getDevProject } from '@/lib/dev-bypass';
 import { loadDevStoreOnce } from '@/lib/dev-store-persistence';
+
+// [BACKEND] Input limits for this route. Requests outside them get a 400
+// before any database or AI work happens.
+const MAX_MESSAGES = 40;
+const MAX_MESSAGE_CHARS = 8000;
+const MAX_TOTAL_CHARS = 60000;
+
+const CopilotInputSchema = z.object({
+  projectId: z.guid('projectId must be a valid id'),
+  messages: z
+    .array(
+      z.object({
+        role: z.enum(['user', 'assistant']),
+        content: z.string().max(MAX_MESSAGE_CHARS, `each message must be at most ${MAX_MESSAGE_CHARS} characters`),
+      })
+    )
+    .min(1, 'messages are required')
+    .max(MAX_MESSAGES, `at most ${MAX_MESSAGES} messages per request`)
+    .refine(
+      (msgs) => msgs.reduce((n, m) => n + m.content.length, 0) <= MAX_TOTAL_CHARS,
+      `conversation is too long (max ${MAX_TOTAL_CHARS} characters)`
+    ),
+});
 
 export async function POST(req: NextRequest) {
   // ===== [FRONTEND-FIRST DEV BYPASS] — dev-only simulated reply =====
@@ -39,11 +63,21 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
   }
 
-  const { projectId, messages } = await req.json();
-
-  if (!projectId || !Array.isArray(messages) || messages.length === 0) {
-    return NextResponse.json({ error: 'projectId and messages are required' }, { status: 400 });
+  // [BACKEND] Validate the request body (types, id format, size limits).
+  let rawBody: unknown;
+  try {
+    rawBody = await req.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
   }
+  const parsed = CopilotInputSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.issues.map((i) => i.message).join('; ') },
+      { status: 400 }
+    );
+  }
+  const { projectId, messages } = parsed.data;
 
   const { data: project } = await supabase
     .from('projects')
@@ -72,7 +106,7 @@ export async function POST(req: NextRequest) {
     : 'No test plans generated yet in this project.';
 
   const conversationText = messages
-    .map((m: { role: string; content: string }) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`)
+    .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.content}`)
     .join('\n');
 
   const prompt = `You are an AI QA Copilot embedded in a test management tool. Be concise and practical -
@@ -103,12 +137,16 @@ review/approval happens in Generate mode, not in Ask mode.`;
   }
 
   const admin = createAdminClient();
-  await admin.from('ai_usage_log').insert({
+  const { error: usageError } = await admin.from('ai_usage_log').insert({
     project_id: projectId,
+    user_id: user.id,
     task_type: 'copilot_chat',
     model_used: `${result.provider}/${result.modelUsed}`,
     tokens_used: result.tokensUsed,
   });
+  if (usageError) {
+    console.error('[sepyant] ai_usage_log insert failed:', usageError.message);
+  }
 
   return NextResponse.json({ reply: result.text });
 }

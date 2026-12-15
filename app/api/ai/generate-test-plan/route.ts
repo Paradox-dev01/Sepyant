@@ -1,10 +1,26 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
 import { createClient, createAdminClient } from '@/lib/supabase/server';
 import { generateStructured } from '@/lib/ai/orchestrator';
 import { buildTestPlanPrompt } from '@/lib/ai/prompts';
 import { TestPlanGenerationSchema } from '@/lib/ai/schemas';
 import { DEV_BYPASS, buildMockGeneration, getDevProject } from '@/lib/dev-bypass';
 import { loadDevStoreOnce, saveDevStore } from '@/lib/dev-store-persistence';
+
+// [BACKEND] Input limits for this route. Requests outside them get a 400
+// before any database or AI work happens.
+const MAX_REQUIREMENT_CHARS = 20000;
+const MAX_REQUESTED_CASES = 50;
+
+const GenerateInputSchema = z.object({
+  projectId: z.guid('projectId must be a valid id'),
+  requirementText: z
+    .string()
+    .trim()
+    .min(1, 'requirementText is required')
+    .max(MAX_REQUIREMENT_CHARS, `requirementText must be at most ${MAX_REQUIREMENT_CHARS} characters`),
+  requestedCaseCount: z.number().int().min(1).max(MAX_REQUESTED_CASES).optional(),
+});
 
 export async function POST(req: NextRequest) {
   // ===== [FRONTEND-FIRST DEV BYPASS] — dev-only simulated response =====
@@ -49,21 +65,23 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
   }
 
-  const body = await req.json();
-  const { projectId, requirementText, requestedCaseCount } = body as {
-    projectId: string;
-    requirementText: string;
-    requestedCaseCount?: number;
-  };
-
-  if (!projectId || !requirementText?.trim()) {
+  // [BACKEND] Validate the request body (types, id format, size limits).
+  let rawBody: unknown;
+  try {
+    rawBody = await req.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
+  }
+  const parsed = GenerateInputSchema.safeParse(rawBody);
+  if (!parsed.success) {
     return NextResponse.json(
-      { error: 'projectId and requirementText are required' },
+      { error: parsed.error.issues.map((i) => i.message).join('; ') },
       { status: 400 }
     );
   }
+  const { projectId, requirementText, requestedCaseCount } = parsed.data;
 
-  // Verify the project belongs to this user (RLS also enforces this, this is a fast-fail check)
+  // Verify the project is accessible (RLS also enforces this; fast-fail check)
   const { data: project, error: projectError } = await supabase
     .from('projects')
     .select('id, name')
@@ -74,22 +92,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Project not found' }, { status: 404 });
   }
 
-  // 1. Save the requirement
-  const { data: requirement, error: reqError } = await supabase
-    .from('requirements')
-    .insert({
-      project_id: projectId,
-      source_type: 'text',
-      raw_content: requirementText,
-    })
-    .select()
-    .single();
-
-  if (reqError || !requirement) {
-    return NextResponse.json({ error: 'Failed to save requirement' }, { status: 500 });
-  }
-
-  // 2. Call the AI orchestrator
+  // 1. Call the AI first. Nothing is written to the database until the AI
+  //    has returned a valid plan, so a failed AI call leaves no rows behind.
   let result;
   try {
     result = await generateStructured({
@@ -110,121 +114,43 @@ export async function POST(req: NextRequest) {
 
   const generated = result.data;
 
-  // 3. Save test plan
-  const { data: testPlan, error: planError } = await supabase
-    .from('test_plans')
-    .insert({
-      project_id: projectId,
-      requirement_id: requirement.id,
-      content_json: {
-        overview: generated.overview,
-        scope: generated.scope,
-        out_of_scope: generated.out_of_scope,
-        testing_approach: generated.testing_approach,
-        recommended_case_count: generated.recommended_case_count,
-        recommendation_reason: generated.recommendation_reason,
-      },
-    })
-    .select()
-    .single();
+  // 2. [BACKEND] Save requirement + plan + scenarios + cases in ONE database
+  //    transaction (save_generated_test_plan). Either everything is saved or
+  //    nothing is, so no manual rollback is needed. Runs as the signed-in
+  //    user, so the normal security rules (RLS) still apply.
+  const { data: saved, error: saveError } = await supabase.rpc('save_generated_test_plan', {
+    p_project_id: projectId,
+    p_requirement_text: requirementText,
+    p_plan: generated as any,
+  });
 
-  if (planError || !testPlan) {
-    // [PHASE 1] roll back the requirement saved in step 1 so no orphan rows
-    // are left behind when the plan insert fails.
-    const delReq = await supabase.from('requirements').delete().eq('id', requirement.id);
-    if (delReq.error) {
-      console.error('[sepyant] requirement rollback failed:', delReq.error.message, '(ref:', requirement.id, ')');
-    }
+  if (saveError || !saved) {
+    console.error('[sepyant] save_generated_test_plan failed:', saveError?.message);
     return NextResponse.json(
-      { error: `Failed to save test plan: ${planError?.message || 'unknown error'}. The partial generation was rolled back — nothing was saved.` },
+      { error: `Failed to save the generated test plan: ${saveError?.message || 'unknown error'}. Nothing was saved.` },
       { status: 500 }
     );
   }
 
-  // 4. Save scenarios + test cases.
-  // [PHASE 1] Failed writes are no longer silently skipped. Supabase has no
-  // client-side transactions, so on any failure we compensate manually: the
-  // plan delete cascades to scenarios/cases (FK ON DELETE CASCADE), the
-  // requirement delete removes the orphaned requirement row, and the client
-  // receives a visible 500 instead of a half-saved generation round.
-  const savedScenarios: { id: string; title: string; description: string; priority: string; test_cases: any[] }[] = [];
-  let writeError: string | null = null;
+  const savedResult = saved as unknown as { test_plan: any; scenarios: any[] };
 
-  for (const scenario of generated.scenarios) {
-    const { data: savedScenario, error: scenarioError } = await supabase
-      .from('test_scenarios')
-      .insert({
-        test_plan_id: testPlan.id,
-        title: scenario.title,
-        description: scenario.description,
-        priority: scenario.priority,
-      })
-      .select()
-      .single();
-
-    if (scenarioError || !savedScenario) {
-      writeError = `Failed to save test scenario "${scenario.title}": ${scenarioError?.message || 'unknown error'}`;
-      break;
-    }
-
-    const casesToInsert = scenario.test_cases.map((tc) => ({
-      test_scenario_id: savedScenario.id,
-      title: tc.title,
-      preconditions: tc.preconditions,
-      steps_json: tc.steps,
-      test_data: tc.test_data,
-      expected_result: tc.expected_result,
-      priority: tc.priority,
-      severity: tc.severity,
-      test_type: tc.test_type,
-      ai_generated: true,
-      approved: false,
-      needs_verification: tc.needs_verification,
-    }));
-
-    const { data: savedCases, error: casesError } = await supabase
-      .from('test_cases')
-      .insert(casesToInsert)
-      .select();
-
-    if (casesError || !savedCases) {
-      writeError = `Failed to save test cases for scenario "${scenario.title}": ${casesError?.message || 'unknown error'}`;
-      break;
-    }
-
-    savedScenarios.push({ ...savedScenario, test_cases: savedCases });
-  }
-
-  if (writeError) {
-    // Roll back the partial round. Failure of the rollback itself is logged
-    // loudly — orphan rows would need manual cleanup in that unlikely case.
-    const delPlan = await supabase.from('test_plans').delete().eq('id', testPlan.id);
-    const delReq = await supabase.from('requirements').delete().eq('id', requirement.id);
-    if (delPlan.error || delReq.error) {
-      console.error(
-        '[sepyant] generation rollback failed — orphaned rows may exist:',
-        JSON.stringify({ plan: delPlan.error?.message, requirement: delReq.error?.message, testPlanId: testPlan.id, requirementId: requirement.id })
-      );
-      return NextResponse.json(
-        { error: `${writeError} Automatic cleanup also failed (ref: plan ${testPlan.id}); please contact an administrator.` },
-        { status: 500 }
-      );
-    }
-    return NextResponse.json({ error: `${writeError} The partial generation was rolled back — nothing was saved.` }, { status: 500 });
-  }
-
-  // 5. Log AI usage (admin client - bypasses RLS, this is a trusted server-side write)
+  // 3. Log AI usage (admin client - trusted server-side write), with user_id.
+  //    A logging failure must not fail the request, so it is only reported.
   const admin = createAdminClient();
-  await admin.from('ai_usage_log').insert({
+  const { error: usageError } = await admin.from('ai_usage_log').insert({
     project_id: projectId,
+    user_id: user.id,
     task_type: 'test_plan_generation',
     model_used: `${result.provider}/${result.modelUsed}`,
     tokens_used: result.tokensUsed,
   });
+  if (usageError) {
+    console.error('[sepyant] ai_usage_log insert failed:', usageError.message);
+  }
 
   return NextResponse.json({
-    testPlan,
-    scenarios: savedScenarios,
+    testPlan: savedResult.test_plan,
+    scenarios: savedResult.scenarios,
     recommendedCaseCount: generated.recommended_case_count,
     recommendationReason: generated.recommendation_reason,
   });
