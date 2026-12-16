@@ -1136,7 +1136,10 @@ function OverviewSection({
         </div>
 
         <p style={{ fontSize: 11, color: C.fgMuted, lineHeight: 1.6, margin: 0, borderTop: `1px solid ${C.border}`, paddingTop: 12 }}>
-          Counts come from this project's stored test plans and your browser's local conversations and resources. Test runs and execution tracking are not implemented yet — approving cases marks them ready for export and script generation.
+          {DEV_BYPASS
+            ? "Counts come from this project's stored test plans and your browser's local conversations and resources."
+            : "Counts come from this project's saved test plans, chats, files and links."}{' '}
+          Test runs and execution tracking are not implemented yet — approving cases marks them ready for export and script generation.
         </p>
       </div>
     </div>
