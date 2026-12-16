@@ -9,7 +9,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { AtSign, Bell, CheckCheck, MessageSquare, ShieldCheck, UserPlus, Info } from 'lucide-react';
+import { AtSign, Bell, CheckCheck, MessageSquare, ShieldCheck, UserPlus, Info, X } from 'lucide-react';
 import { C, alpha } from '@/lib/theme';
 import { useMockStore, relTime } from '@/lib/mock-store';
 import { useNotifications } from '@/lib/real-data';
@@ -24,11 +24,14 @@ const KIND_ICON: Record<NotificationKind, { Icon: typeof Bell; color: string; la
   system: { Icon: Info, color: C.fgMuted, label: 'System' },
 };
 
-export function useUnreadNotifications(): { count: number; notifications: MockNotification[]; markAllRead: () => void } {
+export function useUnreadNotifications(): { count: number; notifications: MockNotification[]; markAllRead: () => void; markRead: (id: string) => void; dismiss: (id: string) => void } {
   const [notifications, setNotifications] = useNotifications(); // [BACKEND] real notifications outside dev bypass
   const count = notifications.filter((n) => !n.read).length;
   const markAllRead = () => setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-  return { count, notifications, markAllRead };
+  // [BACKEND] opening a notification marks it read; the X removes it
+  const markRead = (id: string) => setNotifications((prev) => prev.map((n) => (n.id === id && !n.read ? { ...n, read: true } : n)));
+  const dismiss = (id: string) => setNotifications((prev) => prev.filter((n) => n.id !== id));
+  return { count, notifications, markAllRead, markRead, dismiss };
 }
 
 export default function NotificationsPopover({
@@ -42,7 +45,7 @@ export default function NotificationsPopover({
   openDown?: boolean;
 }) {
   const router = useRouter();
-  const { notifications, markAllRead } = useUnreadNotifications();
+  const { notifications, markAllRead, markRead, dismiss } = useUnreadNotifications();
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -99,12 +102,16 @@ export default function NotificationsPopover({
         </button>
       </div>
       <div style={{ maxHeight: 320, overflowY: 'auto', flexShrink: 1, minHeight: 0 }}>
+        {sorted.length === 0 && (
+          <div style={{ padding: '22px 12px', textAlign: 'center', fontSize: 11.5, color: C.fgMuted }}>You&apos;re all caught up — no notifications.</div>
+        )}
         {sorted.map((n) => {
           const { Icon, color, label } = KIND_ICON[n.kind];
           return (
+            <div key={n.id} style={{ position: 'relative' }}>
             <button
-              key={n.id}
               onClick={() => {
+                markRead(n.id);
                 onClose();
                 if (n.href) router.push(n.href);
               }}
@@ -113,7 +120,7 @@ export default function NotificationsPopover({
                 textAlign: 'left',
                 display: 'flex',
                 gap: 9,
-                padding: '10px 12px',
+                padding: '10px 26px 10px 12px',
                 borderBottom: `1px solid ${alpha(C.border, 50)}`,
                 background: n.read ? 'transparent' : alpha(C.accent, 3),
                 border: 'none',
@@ -138,6 +145,15 @@ export default function NotificationsPopover({
                 </span>
               </span>
             </button>
+            <button
+              onClick={() => dismiss(n.id)}
+              aria-label={`Dismiss notification: ${n.title}`}
+              title="Dismiss"
+              style={{ position: 'absolute', top: 6, right: 6, background: 'none', border: 'none', color: C.fgMuted, cursor: 'pointer', padding: 3, borderRadius: 4, display: 'flex' }}
+            >
+              <X size={12} />
+            </button>
+            </div>
           );
         })}
       </div>

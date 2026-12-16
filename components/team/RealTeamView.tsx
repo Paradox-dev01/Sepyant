@@ -15,7 +15,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Copy, LogOut, Plus, Trash2, UserPlus, Users } from 'lucide-react';
+import { Copy, Crown, LogOut, Pencil, Plus, Trash2, UserPlus, Users } from 'lucide-react';
 import { C, alpha } from '@/lib/theme';
 import AppShell from '@/components/shell/AppShell';
 import { Avatar, Button, Field, Modal, PageHeader, Select, inputStyle } from '@/components/shell/bits';
@@ -24,7 +24,7 @@ import { copyText, relTime } from '@/lib/mock-store';
 
 type Role = 'owner' | 'admin' | 'editor' | 'viewer';
 type Workspace = { id: string; name: string; isPersonal: boolean; role: Role; memberCount: number };
-type MemberRow = { userId: string; role: Role; joinedAt: string; email: string; name: string; isMe: boolean };
+type MemberRow = { userId: string; role: Role; joinedAt: string; email: string; name: string; avatarUrl?: string | null; isMe: boolean };
 type InviteRow = { id: string; email: string; role: Role; createdAt: string; expiresAt: string; expired: boolean; link: string };
 
 const ROLE_INFO: Record<Role, { label: string; can: string; color: string }> = {
@@ -148,6 +148,30 @@ export default function RealTeamView({ userEmail, projects }: { userEmail: strin
     await loadWorkspaces(r.data.id);
   }
 
+  // [ACCOUNT] rename (owner/admin) and hand over ownership (owner)
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [renameValue, setRenameValue] = useState('');
+  async function renameWorkspace() {
+    if (!ws || busy || !renameValue.trim()) return;
+    setBusy(true);
+    const r = await api(`/api/workspaces/${ws.id}`, { method: 'PATCH', body: JSON.stringify({ name: renameValue }) });
+    setBusy(false);
+    if (!r.ok) return toast(r.error, 'error');
+    setRenameOpen(false);
+    toast('Workspace renamed', 'success');
+    await loadWorkspaces(ws.id);
+    router.refresh();
+  }
+
+  async function transferOwnership(m: MemberRow) {
+    if (!ws || !window.confirm(`Make ${m.name} the owner of "${ws.name}"? You will become an admin and can no longer delete this workspace.`)) return;
+    const r = await api(`/api/workspaces/${ws.id}/transfer`, { method: 'POST', body: JSON.stringify({ userId: m.userId }) });
+    if (!r.ok) return toast(r.error, 'error');
+    toast(`${m.name} is now the owner`, 'success');
+    await loadWorkspaces(ws.id);
+    void loadMembers(ws.id);
+  }
+
   async function deleteWorkspace() {
     if (!ws || !window.confirm(`Delete the workspace "${ws.name}"? Members lose access. It must have no projects.`)) return;
     const r = await api(`/api/workspaces/${ws.id}`, { method: 'DELETE' });
@@ -185,6 +209,11 @@ export default function RealTeamView({ userEmail, projects }: { userEmail: strin
           />
           {ws && <span style={{ fontSize: 12, color: C.fgMuted }}>{ws.memberCount} member{ws.memberCount === 1 ? '' : 's'}</span>}
           <span style={{ flex: 1 }} />
+          {ws && canManage && (
+            <Button small onClick={() => { setRenameValue(ws.name); setRenameOpen(true); }}>
+              <Pencil size={12} /> Rename
+            </Button>
+          )}
           {ws && !ws.isPersonal && myRole === 'owner' && (
             <Button variant="danger" small onClick={deleteWorkspace}>
               <Trash2 size={12} /> Delete workspace
@@ -215,7 +244,7 @@ export default function RealTeamView({ userEmail, projects }: { userEmail: strin
             <div style={{ display: 'flex', flexDirection: 'column' }}>
               {members.map((m) => (
                 <div key={m.userId} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 0', borderTop: `1px solid ${C.border}` }}>
-                  <Avatar name={m.name} size={30} />
+                  <Avatar name={m.name} size={30} src={m.avatarUrl} />
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontSize: 13, fontWeight: 500, color: C.fg }}>
                       {m.name} {m.isMe && <span style={{ fontSize: 11, color: C.fgMuted }}>(you)</span>}
@@ -228,6 +257,11 @@ export default function RealTeamView({ userEmail, projects }: { userEmail: strin
                     <span title={ROLE_INFO[m.role].can} style={{ fontSize: 11.5, fontWeight: 600, color: ROLE_INFO[m.role].color, border: `1px solid ${alpha(ROLE_INFO[m.role].color, 40)}`, borderRadius: 999, padding: '2px 10px' }}>
                       {ROLE_INFO[m.role].label}
                     </span>
+                  )}
+                  {myRole === 'owner' && ws && !ws.isPersonal && !m.isMe && (
+                    <Button small variant="ghost" onClick={() => void transferOwnership(m)} title={`Make ${m.name} the owner`} ariaLabel={`Make ${m.name} the owner`}>
+                      <Crown size={12} />
+                    </Button>
                   )}
                   {m.role !== 'owner' && (m.isMe || canManage) ? (
                     <Button small variant="ghost" onClick={() => void removeMember(m)} title={m.isMe ? 'Leave workspace' : 'Remove member'}>
@@ -319,6 +353,20 @@ export default function RealTeamView({ userEmail, projects }: { userEmail: strin
               </div>
             </div>
           )}
+        </Modal>
+      )}
+
+      {renameOpen && ws && (
+        <Modal title="Rename workspace" onClose={() => setRenameOpen(false)}>
+          <Field label="Workspace name">
+            <input autoFocus value={renameValue} maxLength={100} onChange={(e) => setRenameValue(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void renameWorkspace()} style={inputStyle} />
+          </Field>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+            <Button small onClick={() => setRenameOpen(false)}>Cancel</Button>
+            <Button variant="primary" small onClick={() => void renameWorkspace()} disabled={busy || !renameValue.trim() || renameValue.trim() === ws.name}>
+              Save
+            </Button>
+          </div>
         </Modal>
       )}
 

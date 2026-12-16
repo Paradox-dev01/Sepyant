@@ -773,6 +773,14 @@ export type Database = {
     }
     Functions: {
       accept_workspace_invite: { Args: { p_token: string }; Returns: string }
+      account_deletion_blockers: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          other_members: number
+          workspace_id: string
+          workspace_name: string
+        }[]
+      }
       get_workspace_invite: {
         Args: { p_token: string }
         Returns: {
@@ -786,6 +794,10 @@ export type Database = {
           workspace_name: string
         }[]
       }
+      prepare_account_deletion: {
+        Args: { p_user_id: string }
+        Returns: string[]
+      }
       save_generated_test_plan: {
         Args: {
           p_plan: Json
@@ -794,6 +806,10 @@ export type Database = {
           p_source_type?: string
         }
         Returns: Json
+      }
+      transfer_workspace_ownership: {
+        Args: { p_new_owner: string; p_workspace_id: string }
+        Returns: undefined
       }
     }
     Enums: {

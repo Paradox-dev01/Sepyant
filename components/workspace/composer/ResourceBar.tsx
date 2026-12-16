@@ -33,6 +33,10 @@ import {
 
 // ----------------------------------------------------------------- helpers
 
+/** [BACKEND] The picked File objects, kept in memory (never persisted) so a
+ *  staged chat attachment can later be uploaded to the project's storage. */
+export const stagedFiles = new Map<string, File>();
+
 /** Build staged attachments from a FileList (called by button + drop zone). */
 export async function createAttachmentsFromFiles(files: File[] | FileList): Promise<ComposerAttachment[]> {
   const list = Array.from(files);
@@ -51,6 +55,7 @@ export async function createAttachmentsFromFiles(files: File[] | FileList): Prom
       progress: error ? 0 : 4,
       error: error || undefined,
     };
+    if (!error) stagedFiles.set(localId, f);
     // Real local previews where possible (no upload, no server).
     if (!error && meta?.previewable === 'text') {
       try {
@@ -129,7 +134,7 @@ export default function ResourceBar({
   onAttachmentsChange: (next: ComposerAttachment[]) => void;
   selectedResourceIds: string[];
   onToggleResource: (id: string) => void;
-  onSaveAttachmentAsResource: (localId: string) => void;
+  onSaveAttachmentAsResource?: (localId: string) => void;
   compact?: boolean;
 }) {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -416,7 +421,7 @@ export default function ResourceBar({
               {a.status === 'error' && a.error && (
                 <span style={{ fontSize: 9.5, flexShrink: 0 }} role="alert">{a.error}</span>
               )}
-              {a.kind === 'file' && a.status === 'ready' && !a.savedAsResource && (
+              {a.kind === 'file' && a.status === 'ready' && !a.savedAsResource && onSaveAttachmentAsResource && (
                 <button
                   type="button"
                   onClick={() => onSaveAttachmentAsResource(a.localId)}

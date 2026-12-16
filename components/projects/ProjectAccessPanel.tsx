@@ -22,6 +22,7 @@ type Member = {
   userId: string;
   name: string;
   email: string;
+  avatarUrl?: string | null;
   workspaceRole: string | null;
   projectRole: string | null;
   effectiveRole: string | null;
@@ -134,7 +135,7 @@ export default function ProjectAccessPanel({ projectId }: { projectId: string })
   function row(m: Member) {
     return (
       <div key={m.userId} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '9px 0', borderTop: `1px solid ${C.border}`, opacity: m.effectiveRole ? 1 : 0.6 }}>
-        <Avatar name={m.name} size={28} />
+        <Avatar name={m.name} size={28} src={m.avatarUrl} />
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontSize: 13, color: C.fg }}>
             {m.name} {m.isMe && <span style={{ fontSize: 11, color: C.fgMuted }}>(you)</span>}

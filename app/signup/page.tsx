@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
 import { DEV_BYPASS } from '@/lib/dev-bypass';
 import { nextFromLocation } from '@/lib/safe-next';
+import PasswordInput from '@/components/auth/PasswordInput';
 
 export default function SignupPage() {
   // [FRONTEND-FIRST DEV BYPASS] don't build a Supabase browser client while
@@ -110,15 +111,16 @@ export default function SignupPage() {
           className="w-full mb-3 px-3 py-2.5 rounded-lg bg-background border border-border text-sm focus:outline-none focus:border-primary transition-colors"
         />
         <label htmlFor="signup-password" className="text-xs text-muted mb-1.5 block">Password</label>
-        <input
+        <PasswordInput
+          wrapperClassName="mb-5"
           id="signup-password"
-          type="password"
-          placeholder="Min 6 characters"
+          autoComplete="new-password"
+          placeholder="At least 8 characters"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           required
-          minLength={6}
-          className="w-full mb-5 px-3 py-2.5 rounded-lg bg-background border border-border text-sm focus:outline-none focus:border-primary transition-colors"
+          minLength={8}
+          className="w-full px-3 py-2.5 rounded-lg bg-background border border-border text-sm focus:outline-none focus:border-primary transition-colors"
         />
         <button
           type="submit"

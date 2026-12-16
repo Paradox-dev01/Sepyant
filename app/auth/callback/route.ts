@@ -19,6 +19,14 @@ export async function GET(request: NextRequest) {
     }
   }
 
+  // Email change with "secure email change": the FIRST of the two links only
+  // carries a message ("confirm the link sent to the other address").
+  const message = searchParams.get('message');
+  if (!code && message) {
+    const sep = next.includes('?') ? '&' : '?';
+    return NextResponse.redirect(`${origin}${next}${sep}notice=${encodeURIComponent(message.slice(0, 200))}`);
+  }
+
   // no code, or the exchange failed: back to login with a reason
   return NextResponse.redirect(`${origin}/login?error=auth_callback`);
 }

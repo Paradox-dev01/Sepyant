@@ -6,15 +6,16 @@
 // inside AppSidebar, so it is available on every page (workspace included).
 //
 // Entries: navigation, actions, projects (from props), conversations and
-// documents (from the 2.0 mock seeds). Recent selections are remembered.
+// documents (demo seeds in dev bypass, real data otherwise). Recent selections are remembered.
 // ============================================================================
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { C } from '@/lib/theme';
 import { useMockStore, resetAllMockData } from '@/lib/mock-store';
-import { CONVERSATIONS_SEED } from '@/lib/qa-mock/conversations';
-import { DOCUMENTS_SEED, DOC_TYPE_META } from '@/lib/qa-mock/documents';
+import { DOC_TYPE_META } from '@/lib/qa-mock/documents';
+import { DEV_BYPASS } from '@/lib/dev-bypass';
+import { useConversations, useDocuments } from '@/lib/real-data'; // [BACKEND] real chats + documents outside dev bypass
 
 type PaletteEntry = {
   id: string;
@@ -39,6 +40,8 @@ export default function CommandPalette({ open, onClose, projects }: { open: bool
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
   const [recent, setRecent] = useMockStore<string[]>(RECENT_KEY, []);
+  const [conversations] = useConversations();
+  const [documents] = useDocuments();
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -64,15 +67,21 @@ export default function CommandPalette({ open, onClose, projects }: { open: bool
       { id: 'nav-team', label: 'Team collaboration', group: 'Navigate', hint: 'Team', href: '/team', keywords: 'members roles invite activity' },
     ];
     const actions: PaletteEntry[] = [
-      { id: 'act-new-conversation', label: 'New conversation', group: 'Actions', hint: 'Demo', href: '/conversations?new=1', keywords: 'create chat start' },
-      {
-        id: 'act-reset-demo',
-        label: 'Reset 2.0 demo data',
-        group: 'Actions',
-        hint: 'Clears localStorage mock state',
-        keywords: 'reset clear wipe restore seed demo',
-        action: () => resetAllMockData(),
-      },
+      { id: 'act-new-conversation', label: 'New conversation', group: 'Actions', hint: DEV_BYPASS ? 'Demo' : 'Chat', href: '/conversations?new=1', keywords: 'create chat start' },
+      { id: 'act-new-project', label: 'New project', group: 'Actions', hint: 'Project', href: '/projects/new', keywords: 'create project add' },
+      // The demo reset only exists in dev bypass — real data lives in the database.
+      ...(DEV_BYPASS
+        ? [
+            {
+              id: 'act-reset-demo',
+              label: 'Reset 2.0 demo data',
+              group: 'Actions',
+              hint: 'Clears localStorage mock state',
+              keywords: 'reset clear wipe restore seed demo',
+              action: () => resetAllMockData(),
+            },
+          ]
+        : []),
     ];
     const projEntries: PaletteEntry[] = projects.map((p) => ({
       id: `proj-${p.id}`,
@@ -82,7 +91,7 @@ export default function CommandPalette({ open, onClose, projects }: { open: bool
       href: `/projects/${p.id}`,
       keywords: 'project workspace open',
     }));
-    const convEntries: PaletteEntry[] = CONVERSATIONS_SEED.filter((c) => !c.archived).map((c) => ({
+    const convEntries: PaletteEntry[] = conversations.filter((c) => !c.archived).map((c) => ({
       id: `conv-${c.id}`,
       label: c.title,
       group: 'Conversations',
@@ -91,11 +100,11 @@ export default function CommandPalette({ open, onClose, projects }: { open: bool
       keywords: `${c.category} ${c.projectName} chat conversation`,
     }));
     return [...nav, ...actions, ...projEntries, ...convEntries];
-  }, [projects]);
+  }, [projects, conversations]);
 
-  // Documents come straight from the 2.0 mock seed (frontend-only data).
+  // Documents: demo seed in dev bypass, the real library otherwise.
   const docEntries: PaletteEntry[] = useMemo(() => {
-    return DOCUMENTS_SEED.map((d) => ({
+    return documents.map((d) => ({
       id: `doc-${d.id}`,
       label: d.title,
       group: 'Documents',
@@ -103,7 +112,7 @@ export default function CommandPalette({ open, onClose, projects }: { open: bool
       href: `/documents/${d.id}`,
       keywords: `${DOC_TYPE_META[d.type].label} ${d.project} document`,
     }));
-  }, []);
+  }, [documents]);
 
   const filtered = useMemo(() => {
     const all = [...entries, ...docEntries];

@@ -20,8 +20,8 @@ export async function GET(req: NextRequest, ctx: Ctx) {
 
   const ids = (rows || []).map((r) => r.user_id);
   const { data: profiles } = ids.length
-    ? await w.supabase.from('profiles').select('id, email, full_name').in('id', ids)
-    : { data: [] as { id: string; email: string | null; full_name: string | null }[] };
+    ? await w.supabase.from('profiles').select('id, email, full_name, avatar_url').in('id', ids)
+    : { data: [] as { id: string; email: string | null; full_name: string | null; avatar_url: string | null }[] };
   const byId = new Map((profiles || []).map((p) => [p.id, p]));
 
   const members = (rows || []).map((r) => {
@@ -32,6 +32,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       joinedAt: r.joined_at,
       email: p?.email || '',
       name: p?.full_name || p?.email?.split('@')[0] || 'Member',
+      avatarUrl: p?.avatar_url || null,
       isMe: r.user_id === w.user.id,
     };
   });

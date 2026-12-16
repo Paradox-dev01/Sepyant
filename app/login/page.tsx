@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
 import { DEV_BYPASS } from '@/lib/dev-bypass';
 import { nextFromLocation } from '@/lib/safe-next';
+import PasswordInput from '@/components/auth/PasswordInput';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -22,8 +23,11 @@ export default function LoginPage() {
   // [AUTH] keep ?next= when switching to sign-up (set after load to avoid a
   // server/browser mismatch)
   const [signupHref, setSignupHref] = useState('/signup');
+  const [accountDeleted, setAccountDeleted] = useState(false);
   useEffect(() => {
     if (window.location.search.includes('next=')) setSignupHref(`/signup${window.location.search}`);
+    // [ACCOUNT] arriving from Settings → Account → Delete account
+    if (new URLSearchParams(window.location.search).get('deleted') === '1') setAccountDeleted(true);
   }, []);
 
   async function handleSubmit(e: React.FormEvent) {
@@ -101,6 +105,12 @@ export default function LoginPage() {
           </div>
         )}
 
+        {accountDeleted && (
+          <p className="text-sm mb-4 bg-success/10 border border-success/40 rounded-lg px-3 py-2">
+            Your account has been deleted. Thank you for using Sepyant.
+          </p>
+        )}
+
         {error && (
           <p className="text-danger text-sm mb-4 bg-danger/10 border border-danger/40 rounded-lg px-3 py-2">
             {error}
@@ -141,14 +151,15 @@ export default function LoginPage() {
             Forgot password?
           </Link>
         </div>
-        <input
+        <PasswordInput
+          wrapperClassName="mb-5"
           id="login-password"
-          type="password"
+          autoComplete="current-password"
           placeholder="••••••••"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           required
-          className="w-full mb-5 px-3 py-2.5 rounded-lg bg-background border border-border text-sm focus:outline-none focus:border-primary transition-colors"
+          className="w-full px-3 py-2.5 rounded-lg bg-background border border-border text-sm focus:outline-none focus:border-primary transition-colors"
         />
         <button
           type="submit"

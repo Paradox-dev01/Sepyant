@@ -15,6 +15,7 @@ import ResourcesDrawer from '@/components/workspace/ResourcesDrawer';
 import { Divider } from '@/components/workspace/primitives';
 import { toast } from '@/components/shell/Toast';
 import { readMock, relTime, uid, useMockStore } from '@/lib/mock-store';
+import { useServerResources, uploadStagedFile } from '@/lib/project-resources';
 import { RESOURCES_KEY, RESOURCES_SEED, resourcesSeedFor, type ProjectResource } from '@/lib/qa-mock/resources';
 import { generateMockOutput, OUTPUT_TYPES, type GeneratedOutput } from '@/lib/qa-mock/generation';
 import { DOCUMENTS_KEY, DOCUMENTS_SEED, type DocType, type QaDocument } from '@/lib/qa-mock/documents';
@@ -304,7 +305,10 @@ export default function Workspace({
   const [resourcesOpen, setResourcesOpen] = useState(false);
   // [SEPYANT 2.1] QA library store — "Save to project" files generated outputs here.
   const [docs, setDocs] = useDocuments(); // [BACKEND] real documents outside dev bypass
-  const projectResources = useMemo<ProjectResource[]>(() => resourceMap[project.id] || resourcesSeedFor(project.id) || [], [resourceMap, project.id]);
+  const mockResources = useMemo<ProjectResource[]>(() => resourceMap[project.id] || resourcesSeedFor(project.id) || [], [resourceMap, project.id]);
+  // [BACKEND] real mode: the composer picker lists the stored files + links
+  const serverResources = useServerResources(DEV_BYPASS ? null : project.id, userEmail);
+  const projectResources = DEV_BYPASS ? mockResources : serverResources.items;
   // [BACKEND] Real mode: files (Supabase Storage) and links (project_links)
   // come from the server, so the counters use those stored totals. Refreshed whenever the
   // resources panel closes (after uploads/deletes).
@@ -324,8 +328,12 @@ export default function Workspace({
       cancelled = true;
     };
   }, [project.id, resourcesOpen]);
+  const reloadServerResources = serverResources.reload;
+  useEffect(() => {
+    if (!resourcesOpen) void reloadServerResources();
+  }, [resourcesOpen, reloadServerResources]);
   const resourceTotal = DEV_BYPASS || storedFileCount === null
-    ? projectResources.length
+    ? mockResources.length
     : storedFileCount; // files + saved links
   // [SEPYANT 2.2] project conversations — the AI panel can reopen any of
   // them with full history; new conversations created here nest under this
@@ -589,7 +597,20 @@ export default function Workspace({
   }
 
   /** Save a staged attachment permanently as a project resource. */
-  function saveAttachmentAsResource(localId: string, att: { name: string; kind: 'file' | 'url'; size?: number }) {
+  function saveAttachmentAsResource(localId: string, att: { name: string; kind: 'file' | 'url'; size?: number }): void | Promise<boolean> {
+    if (!DEV_BYPASS) {
+      // [BACKEND] really upload the staged chat file to the project's storage
+      return uploadStagedFile(project.id, localId).then((err) => {
+        if (err) {
+          toast(err, 'error');
+          return false;
+        }
+        toast(`“${att.name}” saved to project resources`, 'success');
+        setStoredFileCount((n) => (n === null ? n : n + 1));
+        void serverResources.reload();
+        return true;
+      });
+    }
     const now = new Date().toISOString();
     const resource: ProjectResource = {
       id: uid('res'),
@@ -986,7 +1007,7 @@ export default function Workspace({
       )}
 
       {/* [SEPYANT 2.1] project resources slide-over */}
-      {resourcesOpen && <ResourcesDrawer projectId={project.id} projectName={project.name} demoUser={userEmail} onClose={() => setResourcesOpen(false)} />}
+      {resourcesOpen && <ResourcesDrawer projectId={project.id} projectName={project.name} demoUser={userEmail} readOnly={viewOnly} onClose={() => setResourcesOpen(false)} />}
 
       {/* [FRONTEND-FIRST FIX] close button over the mobile chat overlay */}
       {isMobile && chatVisible && (

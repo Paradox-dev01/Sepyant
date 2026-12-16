@@ -97,7 +97,7 @@ export default function ChatPanel({
   projectName: string;
   demoUser: string;
   projectResources: ProjectResource[];
-  onSaveAttachmentAsResource?: (localId: string, att: { name: string; kind: 'file' | 'url'; size?: number }) => void;
+  onSaveAttachmentAsResource?: (localId: string, att: { name: string; kind: 'file' | 'url'; size?: number }) => void | Promise<boolean>;
   onRegenerateOutput?: (messageIndex: number) => void;
   onRefineOutput?: (messageIndex: number, instructions: string) => void;
   onSaveOutputToProject?: (messageIndex: number) => string | null | void;
@@ -630,13 +630,16 @@ export default function ChatPanel({
           onAttachmentsChange={setAttachments}
           selectedResourceIds={resourceIds}
           onToggleResource={toggleResource}
-          onSaveAttachmentAsResource={(localId) => {
+          onSaveAttachmentAsResource={onSaveAttachmentAsResource ? (localId) => {
             const att = attachments.find((a) => a.localId === localId);
-            if (att && att.kind === 'file' && onSaveAttachmentAsResource) {
-              onSaveAttachmentAsResource(localId, { name: att.name, kind: 'file', size: att.size });
-              setAttachments((prev) => prev.map((a) => (a.localId === localId && a.kind === 'file' ? { ...a, savedAsResource: true } : a)));
+            if (att && att.kind === 'file') {
+              // [BACKEND] real uploads resolve to false on failure — keep the button then
+              void Promise.resolve(onSaveAttachmentAsResource(localId, { name: att.name, kind: 'file', size: att.size })).then((ok) => {
+                if (ok === false) return;
+                setAttachments((prev) => prev.map((a) => (a.localId === localId && a.kind === 'file' ? { ...a, savedAsResource: true } : a)));
+              });
             }
-          }}
+          } : undefined}
         />
 
         <div style={{ background: C.surface2, border: `1px solid ${C.border}`, borderRadius: 10, overflow: 'hidden' }}>

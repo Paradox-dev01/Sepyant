@@ -40,11 +40,14 @@ export default function ResourcesDrawer({
   projectName,
   demoUser,
   onClose,
+  readOnly,
 }: {
   projectId: string;
   projectName: string;
   demoUser: string;
   onClose: () => void;
+  /** [BACKEND] viewers: list and open only — no upload, link or delete buttons */
+  readOnly?: boolean;
 }) {
   // One store entry holds the whole map: projectId → resources.
   const [map, setMap] = useMockStore<Record<string, ProjectResource[]>>(RESOURCES_KEY, RESOURCES_SEED);
@@ -316,6 +319,11 @@ export default function ResourcesDrawer({
         </div>
 
         {/* ---------------------------------------------------- add actions */}
+        {readOnly ? (
+          <div style={{ padding: '10px 16px', borderBottom: `1px solid ${C.border}`, fontSize: 11.5, color: C.fgMuted, flexShrink: 0 }}>
+            View only — your role can see these resources but not add or remove them.
+          </div>
+        ) : (
         <div style={{ padding: '12px 16px', borderBottom: `1px solid ${C.border}`, display: 'flex', flexDirection: 'column', gap: 8, flexShrink: 0 }}>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button type="button" onClick={() => fileInputRef.current?.click()} style={btnStyle} disabled={busy} aria-label="Upload files to project resources">
@@ -366,6 +374,7 @@ export default function ResourcesDrawer({
               : 'Files are uploaded securely to this project (max 10 MB each). URLs are saved to the project and are never fetched.'}
           </div>
         </div>
+        )}
 
         {/* ----------------------------------------------------------- list */}
         <div style={{ flex: 1, overflowY: 'auto', padding: '12px 16px', display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -414,14 +423,14 @@ export default function ResourcesDrawer({
                     added {fmtDate(r.addedAt)} by {r.addedBy}
                   </div>
                 </div>
-                <button
+                {!readOnly && <button
                   onClick={() => void remove(r.id)}
                   aria-label={`Remove ${r.name} from project resources`}
                   title="Remove resource"
                   style={{ background: 'none', border: 'none', color: C.fgMuted, cursor: 'pointer', padding: 4, borderRadius: 6, display: 'flex', flexShrink: 0 }}
                 >
                   <Trash2 size={13} />
-                </button>
+                </button>}
               </div>
             );
           })}

@@ -259,7 +259,7 @@ export default function WelcomeScreen({
               onAttachmentsChange={setAttachments}
               selectedResourceIds={[]}
               onToggleResource={() => {}}
-              onSaveAttachmentAsResource={saveAttachmentAsStandalone}
+              onSaveAttachmentAsResource={DEV_BYPASS ? saveAttachmentAsStandalone : undefined /* [BACKEND] a new chat has no project to store files in */}
               compact
             />
 

@@ -62,8 +62,8 @@ export async function GET(req: NextRequest, ctx: Ctx) {
   ]);
   const ids = [...new Set([...(wsMembers || []).map((m) => m.user_id), ...(projMembers || []).map((m) => m.user_id)])];
   const { data: profiles } = ids.length
-    ? await supabase.from('profiles').select('id, email, full_name').in('id', ids)
-    : { data: [] as { id: string; email: string | null; full_name: string | null }[] };
+    ? await supabase.from('profiles').select('id, email, full_name, avatar_url').in('id', ids)
+    : { data: [] as { id: string; email: string | null; full_name: string | null; avatar_url: string | null }[] };
   const prof = new Map((profiles || []).map((p) => [p.id, p]));
   const wsRole = new Map((wsMembers || []).map((m) => [m.user_id, m.role as Role]));
   const pRole = new Map((projMembers || []).map((m) => [m.user_id, m.role as string]));
@@ -83,6 +83,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
       userId: uid,
       name: pr?.full_name || pr?.email?.split('@')[0] || 'Member',
       email: pr?.email || '',
+      avatarUrl: pr?.avatar_url || null,
       workspaceRole: w,
       projectRole: p,
       effectiveRole: effective,

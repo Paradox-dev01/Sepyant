@@ -16,6 +16,8 @@ import { C, alpha } from '@/lib/theme';
 import AppShell from '@/components/shell/AppShell';
 import { Button, Chip, EmptyState, IconBtn, Menu, Modal, Field, inputStyle } from '@/components/shell/bits';
 import { toast } from '@/components/shell/Toast';
+import { DEV_BYPASS } from '@/lib/dev-bypass';
+import { isRealProjectId, uploadStagedFile, useServerResources } from '@/lib/project-resources';
 import { fmtDateTime, relTime, uid, useMockStore } from '@/lib/mock-store';
 import { CATEGORY_META, CONVERSATIONS_KEY, CONVERSATIONS_SEED, mockReply, type Conversation } from '@/lib/qa-mock/conversations';
 import { MoveToProjectModal, useConversationActions } from '@/components/conversations/ConversationManage';
@@ -87,7 +89,12 @@ export default function ConversationThread({
 
   const conversation = useMemo(() => conversations.find((c) => c.id === id) || null, [conversations, id]);
   const locked = conversation?.locked === true;
-  const projectResources = useMemo<ProjectResource[]>(() => resourceMap[conversation?.projectId || ''] || resourcesSeedFor(conversation?.projectId || ''), [resourceMap, conversation?.projectId]);
+  const mockResources = useMemo<ProjectResource[]>(() => resourceMap[conversation?.projectId || ''] || resourcesSeedFor(conversation?.projectId || ''), [resourceMap, conversation?.projectId]);
+  // [BACKEND] real mode: stored files + links of the conversation's project
+  const serverResources = useServerResources(DEV_BYPASS ? null : conversation?.projectId, userEmail);
+  const projectResources = DEV_BYPASS ? mockResources : serverResources.items;
+  // Real standalone chats have no project to save files into.
+  const canSaveResource = DEV_BYPASS || isRealProjectId(conversation?.projectId);
   const uploading = attachments.some((a) => a.kind === 'file' && a.status === 'uploading');
 
   // Auto-scroll to the latest message (and when a simulated reply lands).
@@ -365,8 +372,21 @@ export default function ConversationThread({
               onAttachmentsChange={setAttachments}
               selectedResourceIds={selectedResourceIds}
               onToggleResource={(rid) => setSelectedResourceIds((prev) => (prev.includes(rid) ? prev.filter((x) => x !== rid) : [...prev, rid]))}
-              onSaveAttachmentAsResource={(localId) => {
+              onSaveAttachmentAsResource={!canSaveResource ? undefined : (localId) => {
                 const att = attachments.find((a) => a.localId === localId);
+                if (att && att.kind === 'file' && !DEV_BYPASS) {
+                  // [BACKEND] really upload to the project's storage
+                  void uploadStagedFile(conversation.projectId, localId).then((err) => {
+                    if (err) {
+                      toast(err, 'error');
+                      return;
+                    }
+                    setAttachments((prev) => prev.map((a) => (a.localId === localId && a.kind === 'file' ? { ...a, savedAsResource: true } : a)));
+                    toast(`“${att.name}” saved to ${conversation.projectName} resources`, 'success');
+                    void serverResources.reload();
+                  });
+                  return;
+                }
                 if (att && att.kind === 'file') {
                   const resource: ProjectResource = {
                     id: uid('res'),

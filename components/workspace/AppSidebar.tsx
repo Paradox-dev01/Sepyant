@@ -43,6 +43,7 @@ import {
   Pin,
   Search,
   Settings as SettingsIcon,
+  UserCog,
   Users,
   type LucideIcon,
 } from 'lucide-react';
@@ -62,6 +63,8 @@ import {
 } from '@/lib/qa-mock/conversations';
 import { ConversationMenu } from '@/components/conversations/ConversationManage';
 import { ProjectMenu, type ProjectRef } from '@/components/projects/ProjectManage';
+import { useMyProfile } from '@/lib/my-profile';
+import { Avatar } from '@/components/shell/bits';
 
 export type ProjectSummary = {
   id: string;
@@ -172,6 +175,7 @@ export default function AppSidebar({
   // [UX SIMPLIFICATION] profile menu at the top now hosts notification access.
   const [profileOpen, setProfileOpen] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
+  const myProfile = useMyProfile(); // [ACCOUNT] name + photo
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [notificationsAnchor, setNotificationsAnchor] = useState(96);
   // [SEPYANT 2.0] command palette lives here so every page that renders the
@@ -471,6 +475,9 @@ export default function AppSidebar({
           }}
         >
           <span style={{ position: 'relative', flexShrink: 0, display: 'flex' }}>
+            {myProfile?.avatarUrl ? (
+              <Avatar name={myProfile.fullName || userEmail} size={24} src={myProfile.avatarUrl} />
+            ) : (
             <span
               style={{
                 width: 24,
@@ -485,8 +492,9 @@ export default function AppSidebar({
                 color: '#fff',
               }}
             >
-              {userEmail.charAt(0).toUpperCase()}
+              {(myProfile?.fullName || userEmail).charAt(0).toUpperCase()}
             </span>
+            )}
             {unreadCount > 0 && (
               <span
                 aria-hidden="true"
@@ -495,7 +503,7 @@ export default function AppSidebar({
             )}
           </span>
           <span style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
-            <span style={{ display: 'block', fontSize: 12.5, color: C.fg, fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{userEmail}</span>
+            <span style={{ display: 'block', fontSize: 12.5, color: C.fg, fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={userEmail}>{myProfile?.fullName || userEmail}</span>
             <span style={{ display: 'block', fontSize: 10, color: C.fgMuted }}>Account{unreadCount > 0 ? ` · ${unreadCount} unread` : ''}</span>
           </span>
           <ChevronDown size={13} style={{ color: C.fgMuted, flexShrink: 0, transform: profileOpen ? 'rotate(180deg)' : 'none', transition: 'transform 140ms ease' }} />
@@ -529,6 +537,20 @@ export default function AppSidebar({
                   {unreadCount > 9 ? '9+' : unreadCount}
                 </span>
               )}
+            </button>
+            {/* [ACCOUNT] profile, email, password, delete account */}
+            <button
+              role="menuitem"
+              onClick={() => {
+                setProfileOpen(false);
+                router.push('/settings/account');
+              }}
+              style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 9, textAlign: 'left', padding: '8px 10px', borderRadius: 6, border: 'none', background: 'transparent', color: C.fgDim, cursor: 'pointer', fontSize: 12.5 }}
+              onMouseEnter={(e) => (e.currentTarget.style.background = alpha(C.border, 50))}
+              onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+            >
+              <UserCog size={13} strokeWidth={1.8} />
+              <span style={{ flex: 1 }}>Account settings</span>
             </button>
             {/* [AUTH] Sign out — same behaviour as Settings > Sign out. */}
             <button
