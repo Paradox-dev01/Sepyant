@@ -26,6 +26,7 @@
 
 import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useConversations } from '@/lib/real-data';
+import { useProjectRoles } from '@/lib/project-roles';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   Bell,
@@ -287,6 +288,9 @@ export default function AppSidebar({
 
   const groupContainsActive = (group: NavGroup): boolean => group.items.some((i) => i.key === activeView);
 
+  // [ROLES] which team workspace each project belongs to (shown as a small tag)
+  const projectRoles = useProjectRoles();
+
   // ------------------------------------------------------------- tree rows
   // [UI FIX] These row helpers are called as functions ({ConversationRow({ conv })})
   // instead of <ConversationRow />: defined inside AppSidebar, a JSX component
@@ -359,7 +363,7 @@ export default function AppSidebar({
           </button>
           <button
             onClick={() => router.push(`/projects/${p.id}`)}
-            title={locked ? `${p.name} (locked — read-only)` : p.name}
+            title={`${p.name}${projectRoles.byId.get(p.id) ? ` — ${projectRoles.byId.get(p.id)!.workspaceName}` : ''}${locked ? ' (locked — read-only)' : ''}`}
             style={{
               flex: 1,
               minWidth: 0,
@@ -383,6 +387,19 @@ export default function AppSidebar({
             }}
           >
             <span style={{ overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', flex: 1 }}>{p.name}</span>
+            {(() => {
+              const info = projectRoles.byId.get(p.id);
+              if (!info || info.isPersonalWorkspace) return null;
+              return (
+                <span
+                  title={`Team workspace: ${info.workspaceName}`}
+                  style={{ fontSize: 9, color: C.fgMuted, border: `1px solid ${C.border}`, borderRadius: 4, padding: '0 4px', maxWidth: 70, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', flexShrink: 0 }}
+                >
+                  {info.workspaceName}
+                </span>
+              );
+            })()}
+            {projectRoles.byId.get(p.id)?.visibility === 'private' && <Lock size={9} color={C.fgMuted} aria-label="Private project" />}
             {locked && <Lock size={10} color={C.warning} aria-label="Project locked" />}
             <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9.5, color: C.fgMuted, flexShrink: 0 }}>{children.length}</span>
           </button>

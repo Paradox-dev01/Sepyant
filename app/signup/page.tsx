@@ -4,6 +4,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
 import { DEV_BYPASS } from '@/lib/dev-bypass';
+import { nextFromLocation } from '@/lib/safe-next';
 
 export default function SignupPage() {
   // [FRONTEND-FIRST DEV BYPASS] don't build a Supabase browser client while
@@ -28,7 +29,12 @@ export default function SignupPage() {
       return;
     }
 
-    const { error } = await supabase.auth.signUp({ email, password });
+    // [AUTH] the confirmation link returns to ?next= (e.g. an invite) after sign-in
+    const { error } = await supabase.auth.signUp({
+      email,
+      password,
+      options: { emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(nextFromLocation())}` },
+    });
 
     if (error) {
       setError(error.message);

@@ -21,7 +21,7 @@ import { createClient } from '@/lib/supabase/client';
 import { DEV_BYPASS } from '@/lib/dev-bypass';
 import { C, alpha } from '@/lib/theme';
 import AppShell from '@/components/shell/AppShell';
-import { Button, Field, inputStyle } from '@/components/shell/bits';
+import { Button, Field, Select, inputStyle } from '@/components/shell/bits';
 import { toast } from '@/components/shell/Toast';
 import { uid, useMockStore } from '@/lib/mock-store';
 import { CONVERSATIONS_KEY, CONVERSATIONS_SEED, type Conversation } from '@/lib/qa-mock/conversations';
@@ -29,9 +29,12 @@ import { CONVERSATIONS_KEY, CONVERSATIONS_SEED, type Conversation } from '@/lib/
 export default function CreateProjectScreen({
   userEmail,
   projects,
+  workspaces = [],
 }: {
   userEmail: string;
   projects: { id: string; name: string }[];
+  /** [BACKEND] workspaces where the user may create projects (editor or above) */
+  workspaces?: { id: string; name: string; isPersonal: boolean }[];
 }) {
   const router = useRouter();
   // [FRONTEND-FIRST DEV BYPASS] don't build a Supabase browser client while
@@ -40,6 +43,7 @@ export default function CreateProjectScreen({
   const [, setConversations] = useConversations();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [workspaceId, setWorkspaceId] = useState(workspaces[0]?.id || '');
   const [loading, setLoading] = useState(false);
   const [createError, setCreateError] = useState('');
 
@@ -87,7 +91,7 @@ export default function CreateProjectScreen({
 
       const { data, error } = await supabase
         .from('projects')
-        .insert({ name: trimmedName, description: description.trim() || null, owner_id: user!.id })
+        .insert({ name: trimmedName, description: description.trim() || null, owner_id: user!.id, ...(workspaceId ? { workspace_id: workspaceId } : {}) })
         .select()
         .single();
 
@@ -184,6 +188,16 @@ export default function CreateProjectScreen({
               style={{ ...inputStyle, fontSize: 13.5 }}
             />
           </Field>
+          {workspaces.length > 1 && (
+            <Field label="Workspace">
+              <Select
+                ariaLabel="Workspace"
+                value={workspaceId}
+                onChange={setWorkspaceId}
+                options={workspaces.map((w) => ({ value: w.id, label: w.isPersonal ? `${w.name} (personal)` : w.name }))}
+              />
+            </Field>
+          )}
           <Field label="Short description (optional)">
             <input
               value={description}

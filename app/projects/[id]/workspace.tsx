@@ -4,7 +4,9 @@ import { useState, useCallback, useEffect, useMemo } from 'react';
 import { DEV_BYPASS } from '@/lib/dev-bypass';
 import { useDocuments, useConversations } from '@/lib/real-data';
 import { ConversationMenu } from '@/components/conversations/ConversationManage';
-import { ClipboardList, FolderOpen, History, LayoutDashboard, Lock, MessageSquare, PanelLeftClose, PanelLeftOpen, Pin } from 'lucide-react';
+import { ClipboardList, FolderOpen, History, LayoutDashboard, Lock, MessageSquare, PanelLeftClose, PanelLeftOpen, Pin, Users } from 'lucide-react';
+import ProjectAccessPanel from '@/components/projects/ProjectAccessPanel';
+import { permissionsFor, useProjectRoles } from '@/lib/project-roles';
 import { C, alpha } from '@/lib/theme';
 import AppSidebar from '@/components/workspace/AppSidebar';
 import IDEPanel from '@/components/workspace/IDEPanel';
@@ -332,9 +334,14 @@ export default function Workspace({
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [historySignal, setHistorySignal] = useState(0);
   // [SEPYANT 2.2] central work-area section: overview | artifacts
-  const [section, setSection] = useState<'overview' | 'artifacts' | 'history'>('artifacts');
+  const [section, setSection] = useState<'overview' | 'artifacts' | 'history' | 'access'>('artifacts');
   const [navCollapsed, setNavCollapsed] = useState(false);
   const projectLocked = project.locked === true;
+  // [ROLES] viewers (and "no access" members) get the read-only view
+  const projectRoles = useProjectRoles();
+  const perms = permissionsFor(projectRoles, project.id);
+  const viewOnly = !DEV_BYPASS && projectRoles.loaded && !perms.canEdit;
+  const readOnly = projectLocked || viewOnly;
   const knownProjectIds = useMemo(() => new Set(allProjects.map((p) => p.id)), [allProjects]);
   const projectConversations = useMemo(
     () =>
@@ -731,8 +738,9 @@ export default function Workspace({
             { key: 'artifacts', label: 'Test plans & cases', Icon: ClipboardList, count: artifacts.length, onClick: () => setSection('artifacts') },
             { key: 'resources', label: 'Files & resources', Icon: FolderOpen, count: resourceTotal, onClick: () => { setSection('artifacts'); setResourcesOpen(true); } },
             { key: 'history', label: 'Chat history', Icon: History, count: projectConversations.length, onClick: () => setSection('history') },
+            ...(DEV_BYPASS ? [] : [{ key: 'access', label: 'Members & access', Icon: Users, count: null as number | null, onClick: () => setSection('access') }]),
           ].map(({ key, label, Icon, count, onClick }) => {
-            const active = (key === 'overview' && section === 'overview') || (key === 'artifacts' && section === 'artifacts') || (key === 'history' && section === 'history');
+            const active = (key === 'overview' && section === 'overview') || (key === 'artifacts' && section === 'artifacts') || (key === 'history' && section === 'history') || (key === 'access' && section === 'access');
             return (
               <button
                 key={key}
@@ -776,6 +784,21 @@ export default function Workspace({
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0 }}>
           <div style={{ padding: '8px 20px', borderBottom: `1px solid ${C.border}`, fontSize: 12, color: C.fgMuted, display: 'flex', alignItems: 'center', gap: 10 }}>
             <span style={{ overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{project.name}</span>
+            {perms.info && !perms.info.isPersonalWorkspace && (
+              <span title={`Workspace: ${perms.info.workspaceName}`} style={{ fontSize: 10.5, color: C.fgMuted, border: `1px solid ${C.border}`, borderRadius: 999, padding: '1px 8px', flexShrink: 0 }}>
+                {perms.info.workspaceName}
+              </span>
+            )}
+            {perms.info?.visibility === 'private' && (
+              <span title="Private project" style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 10.5, color: C.fgMuted, flexShrink: 0 }}>
+                <Lock size={10} /> Private
+              </span>
+            )}
+            {viewOnly && !projectLocked && (
+              <span title="Your role in this project can only view" style={{ fontSize: 10, fontWeight: 600, color: C.fgMuted, border: `1px solid ${C.border}`, padding: '2px 7px', borderRadius: 999, flexShrink: 0 }}>
+                View only
+              </span>
+            )}
             {projectLocked && (
               <span
                 title="This project is locked — read-only until unlocked from the sidebar menu"
@@ -823,6 +846,8 @@ export default function Workspace({
               onOpenArtifacts={() => setSection('artifacts')}
               onOpenHistory={() => setSection('history')}
             />
+          ) : section === 'access' ? (
+            <ProjectAccessPanel projectId={project.id} />
           ) : section === 'history' ? (
             /* [UI FIX] Chat history of this project, in the centre panel.
                Clicking a chat opens it in the right panel. */
@@ -872,7 +897,7 @@ export default function Workspace({
               )}
             </div>
           ) : (
-            <IDEPanel artifacts={artifacts} onUpdate={setArtifacts} readOnly={projectLocked} />
+            <IDEPanel artifacts={artifacts} onUpdate={setArtifacts} readOnly={readOnly} />
           )}
         </div>
 
@@ -954,7 +979,8 @@ export default function Workspace({
             historyProjects={allProjects}
             onSelectConversation={(id) => setActiveConvId(id)}
             historySignal={historySignal}
-            projectLocked={projectLocked}
+            projectLocked={readOnly}
+            readOnlyReason={viewOnly && !projectLocked ? `You have view-only access to this project (${perms.role || 'no'} role). Ask a project admin for editor access.` : undefined}
           />
         </div>
       )}

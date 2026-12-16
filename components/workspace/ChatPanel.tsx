@@ -88,6 +88,7 @@ export default function ChatPanel({
   onSelectConversation,
   historySignal = 0,
   projectLocked = false,
+  readOnlyReason,
 }: {
   messages: Msg[];
   streaming: boolean;
@@ -109,6 +110,8 @@ export default function ChatPanel({
   onSelectConversation?: (id: string) => void;
   historySignal?: number;
   projectLocked?: boolean;
+  /** [ROLES] shown instead of the "project is locked" text when read-only comes from the user's role */
+  readOnlyReason?: string;
 }) {
   const [input, setInput] = useState('');
   const [mode, setMode] = useState<ChatMode>('ask');
@@ -506,7 +509,7 @@ export default function ChatPanel({
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: alpha(C.warning, 6), border: `1px solid ${alpha(C.warning, 27)}`, borderRadius: 8, padding: '7px 10px' }}>
             <Lock size={12} color={C.warning} />
             <span style={{ fontSize: 11, color: C.warning, flex: 1 }}>
-              {projectLocked ? 'This project is locked — its conversations are read-only until you unlock it from the sidebar menu.' : 'This conversation is locked — read-only until unlocked.'}
+              {projectLocked ? readOnlyReason || 'This project is locked — its conversations are read-only until you unlock it from the sidebar menu.' : 'This conversation is locked — read-only until unlocked.'}
             </span>
           </div>
         )}
