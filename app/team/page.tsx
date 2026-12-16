@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabase/server';
 import { DEV_BYPASS, DEV_USER, getDevProjects } from '@/lib/dev-bypass';
 import { loadDevStoreOnce } from '@/lib/dev-store-persistence';
 import TeamView from '@/components/team/TeamView';
+import RealTeamView from '@/components/team/RealTeamView';
 
 // ============================================================================
 // [SEPYANT 2.0] Team collaboration route (Phase 6). The page content is
@@ -27,5 +28,6 @@ export default async function TeamPage() {
 
   const { data: projects } = await supabase.from('projects').select('id, name, archived, locked').order('created_at', { ascending: false });
 
-  return <TeamView userEmail={user.email || ''} projects={projects || []} />;
+  // [BACKEND] real workspaces, members and invites outside dev bypass
+  return <RealTeamView userEmail={user.email || ''} projects={projects || []} />;
 }

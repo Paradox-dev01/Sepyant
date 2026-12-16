@@ -24,7 +24,9 @@
 // via the mock store.
 // ============================================================================
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useConversations } from '@/lib/real-data';
+import { useProjectRoles } from '@/lib/project-roles';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   Bell,
@@ -41,6 +43,7 @@ import {
   Pin,
   Search,
   Settings as SettingsIcon,
+  UserCog,
   Users,
   type LucideIcon,
 } from 'lucide-react';
@@ -60,6 +63,8 @@ import {
 } from '@/lib/qa-mock/conversations';
 import { ConversationMenu } from '@/components/conversations/ConversationManage';
 import { ProjectMenu, type ProjectRef } from '@/components/projects/ProjectManage';
+import { useMyProfile } from '@/lib/my-profile';
+import { Avatar } from '@/components/shell/bits';
 
 export type ProjectSummary = {
   id: string;
@@ -170,6 +175,7 @@ export default function AppSidebar({
   // [UX SIMPLIFICATION] profile menu at the top now hosts notification access.
   const [profileOpen, setProfileOpen] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
+  const myProfile = useMyProfile(); // [ACCOUNT] name + photo
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [notificationsAnchor, setNotificationsAnchor] = useState(96);
   // [SEPYANT 2.0] command palette lives here so every page that renders the
@@ -178,7 +184,7 @@ export default function AppSidebar({
   const { count: unreadCount } = useUnreadNotifications();
   const isMac = useSyncExternalStore(emptySubscribe, getIsMac, () => false);
   // [SEPYANT 2.2] conversations drive the nested tree and the Chats section.
-  const [conversations] = useMockStore<Conversation[]>(CONVERSATIONS_KEY, CONVERSATIONS_SEED);
+  const [conversations] = useConversations();
   // Collapsible nav groups — remembered per browser via the mock store.
   const [groups, setGroups] = useMockStore<Record<string, boolean>>(GROUPS_KEY, DEFAULT_GROUPS);
   // Per-project expand state for the nested conversation lists.
@@ -286,7 +292,14 @@ export default function AppSidebar({
 
   const groupContainsActive = (group: NavGroup): boolean => group.items.some((i) => i.key === activeView);
 
+  // [ROLES] which team workspace each project belongs to (shown as a small tag)
+  const projectRoles = useProjectRoles();
+
   // ------------------------------------------------------------- tree rows
+  // [UI FIX] These row helpers are called as functions ({ConversationRow({ conv })})
+  // instead of <ConversationRow />: defined inside AppSidebar, a JSX component
+  // gets a new identity on every render, so React re-mounted every row (and
+  // its menu) each time anything changed, which made the rows flicker.
   function ConversationRow({ conv }: { conv: Conversation }) {
     const childActive = pathname === `/conversations/${conv.id}`;
     return (
@@ -354,7 +367,7 @@ export default function AppSidebar({
           </button>
           <button
             onClick={() => router.push(`/projects/${p.id}`)}
-            title={locked ? `${p.name} (locked — read-only)` : p.name}
+            title={`${p.name}${projectRoles.byId.get(p.id) ? ` — ${projectRoles.byId.get(p.id)!.workspaceName}` : ''}${locked ? ' (locked — read-only)' : ''}`}
             style={{
               flex: 1,
               minWidth: 0,
@@ -378,6 +391,19 @@ export default function AppSidebar({
             }}
           >
             <span style={{ overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', flex: 1 }}>{p.name}</span>
+            {(() => {
+              const info = projectRoles.byId.get(p.id);
+              if (!info || info.isPersonalWorkspace) return null;
+              return (
+                <span
+                  title={`Team workspace: ${info.workspaceName}`}
+                  style={{ fontSize: 9, color: C.fgMuted, border: `1px solid ${C.border}`, borderRadius: 4, padding: '0 4px', maxWidth: 70, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', flexShrink: 0 }}
+                >
+                  {info.workspaceName}
+                </span>
+              );
+            })()}
+            {projectRoles.byId.get(p.id)?.visibility === 'private' && <Lock size={9} color={C.fgMuted} aria-label="Private project" />}
             {locked && <Lock size={10} color={C.warning} aria-label="Project locked" />}
             <span style={{ fontFamily: 'var(--font-mono)', fontSize: 9.5, color: C.fgMuted, flexShrink: 0 }}>{children.length}</span>
           </button>
@@ -386,7 +412,7 @@ export default function AppSidebar({
         {expanded && (
           <div className="sb-expand" style={{ display: 'flex', flexDirection: 'column', gap: 1, paddingBottom: 2 }}>
             {children.map((c) => (
-              <ConversationRow key={c.id} conv={c} />
+              <Fragment key={c.id}>{ConversationRow({ conv: c })}</Fragment>
             ))}
             {children.length === 0 && (
               <div style={{ padding: '4px 8px 4px 24px', fontSize: 10.5, color: C.fgMuted, lineHeight: 1.5 }}>
@@ -449,6 +475,9 @@ export default function AppSidebar({
           }}
         >
           <span style={{ position: 'relative', flexShrink: 0, display: 'flex' }}>
+            {myProfile?.avatarUrl ? (
+              <Avatar name={myProfile.fullName || userEmail} size={24} src={myProfile.avatarUrl} />
+            ) : (
             <span
               style={{
                 width: 24,
@@ -463,8 +492,9 @@ export default function AppSidebar({
                 color: '#fff',
               }}
             >
-              {userEmail.charAt(0).toUpperCase()}
+              {(myProfile?.fullName || userEmail).charAt(0).toUpperCase()}
             </span>
+            )}
             {unreadCount > 0 && (
               <span
                 aria-hidden="true"
@@ -473,7 +503,7 @@ export default function AppSidebar({
             )}
           </span>
           <span style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
-            <span style={{ display: 'block', fontSize: 12.5, color: C.fg, fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{userEmail}</span>
+            <span style={{ display: 'block', fontSize: 12.5, color: C.fg, fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={userEmail}>{myProfile?.fullName || userEmail}</span>
             <span style={{ display: 'block', fontSize: 10, color: C.fgMuted }}>Account{unreadCount > 0 ? ` · ${unreadCount} unread` : ''}</span>
           </span>
           <ChevronDown size={13} style={{ color: C.fgMuted, flexShrink: 0, transform: profileOpen ? 'rotate(180deg)' : 'none', transition: 'transform 140ms ease' }} />
@@ -507,6 +537,20 @@ export default function AppSidebar({
                   {unreadCount > 9 ? '9+' : unreadCount}
                 </span>
               )}
+            </button>
+            {/* [ACCOUNT] profile, email, password, delete account */}
+            <button
+              role="menuitem"
+              onClick={() => {
+                setProfileOpen(false);
+                router.push('/settings/account');
+              }}
+              style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 9, textAlign: 'left', padding: '8px 10px', borderRadius: 6, border: 'none', background: 'transparent', color: C.fgDim, cursor: 'pointer', fontSize: 12.5 }}
+              onMouseEnter={(e) => (e.currentTarget.style.background = alpha(C.border, 50))}
+              onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
+            >
+              <UserCog size={13} strokeWidth={1.8} />
+              <span style={{ flex: 1 }}>Account settings</span>
             </button>
             {/* [AUTH] Sign out — same behaviour as Settings > Sign out. */}
             <button
@@ -603,7 +647,7 @@ export default function AppSidebar({
               {expanded ? (
                 <div className="sb-expand" style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
                   {activeProjects.map((p) => (
-                    <ProjectRow key={p.id} p={p} />
+                    <Fragment key={p.id}>{ProjectRow({ p })}</Fragment>
                   ))}
                   {activeProjects.length === 0 && (
                     <div style={{ padding: '6px 10px', fontSize: 11.5, color: C.fgMuted, lineHeight: 1.5 }}>No projects yet — use New project above.</div>

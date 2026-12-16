@@ -32,5 +32,15 @@ export default async function NewProjectPage() {
     .select('id, name, archived, locked')
     .order('created_at', { ascending: false });
 
-  return <CreateProjectScreen userEmail={user.email || ''} projects={projects || []} />;
+  // [BACKEND] workspaces where this user can create projects (editor or above)
+  const { data: memberships } = await supabase
+    .from('workspace_members')
+    .select('role, workspaces(id, name, is_personal)')
+    .eq('user_id', user.id)
+    .in('role', ['owner', 'admin', 'editor']);
+  const workspaces = (memberships || [])
+    .map((m: any) => ({ id: m.workspaces.id as string, name: m.workspaces.name as string, isPersonal: !!m.workspaces.is_personal }))
+    .sort((a, b) => (a.isPersonal === b.isPersonal ? a.name.localeCompare(b.name) : a.isPersonal ? -1 : 1));
+
+  return <CreateProjectScreen userEmail={user.email || ''} projects={projects || []} workspaces={workspaces} />;
 }

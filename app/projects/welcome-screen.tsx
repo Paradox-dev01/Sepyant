@@ -12,6 +12,8 @@
 // ============================================================================
 
 import { useEffect, useRef, useState } from 'react';
+import { useConversations } from '@/lib/real-data';
+import { DEV_BYPASS } from '@/lib/dev-bypass';
 import { useRouter } from 'next/navigation';
 import { SendHorizontal, Sparkles } from 'lucide-react';
 import { C, alpha } from '@/lib/theme';
@@ -50,7 +52,7 @@ export default function WelcomeScreen({
   projects: { id: string; name: string }[];
 }) {
   const router = useRouter();
-  const [, setConversations] = useMockStore<Conversation[]>(CONVERSATIONS_KEY, CONVERSATIONS_SEED);
+  const [, setConversations] = useConversations();
   // Standalone attachments can be saved into the "Standalone" resource bucket —
   // the same bucket a standalone conversation thread saves into.
   const [, setResourceMap] = useMockStore<Record<string, ProjectResource[]>>(RESOURCES_KEY, RESOURCES_SEED);
@@ -100,6 +102,20 @@ export default function WelcomeScreen({
         },
       ],
     };
+    if (!DEV_BYPASS) {
+      // [BACKEND] Real mode: save the chat with its (sample) reply in one go
+      // and open it right away, so leaving the page can't lose the reply.
+      const reply = mockReply('Test Cases', conv.title, text, attSnapshot.map((a) => a.name));
+      const at = new Date().toISOString();
+      setConversations((prev) => [
+        { ...conv, messages: [...conv.messages, { id: uid('m'), role: 'assistant' as const, content: reply.content, at, meta: reply.meta }], updatedAt: at },
+        ...prev,
+      ]);
+      setDraft('');
+      setAttachments([]);
+      router.push(`/conversations/${conv.id}`);
+      return;
+    }
     setConversations((prev) => [conv, ...prev]);
     setDraft('');
     setAttachments([]);
@@ -243,7 +259,7 @@ export default function WelcomeScreen({
               onAttachmentsChange={setAttachments}
               selectedResourceIds={[]}
               onToggleResource={() => {}}
-              onSaveAttachmentAsResource={saveAttachmentAsStandalone}
+              onSaveAttachmentAsResource={DEV_BYPASS ? saveAttachmentAsStandalone : undefined /* [BACKEND] a new chat has no project to store files in */}
               compact
             />
 

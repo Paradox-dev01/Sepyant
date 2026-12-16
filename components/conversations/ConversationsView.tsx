@@ -8,6 +8,7 @@
 // ============================================================================
 
 import { useEffect, useMemo, useState } from 'react';
+import { useConversations } from '@/lib/real-data';
 import { useRouter } from 'next/navigation';
 import {
   Archive,
@@ -30,6 +31,7 @@ import AppShell from '@/components/shell/AppShell';
 import { Button, Chip, EmptyState, Field, FilterChips, IconBtn, Menu, Modal, PageHeader, SearchInput, Select, inputStyle } from '@/components/shell/bits';
 import { toast } from '@/components/shell/Toast';
 import { relTime, uid, useMockStore } from '@/lib/mock-store';
+import { DEV_BYPASS } from '@/lib/dev-bypass';
 import { CATEGORIES, CATEGORY_META, CONVERSATIONS_KEY, CONVERSATIONS_SEED, CONVERSATION_PROJECTS, STANDALONE_PROJECT, type Category, type Conversation } from '@/lib/qa-mock/conversations';
 import { MoveToProjectModal, useConversationActions } from '@/components/conversations/ConversationManage';
 
@@ -51,7 +53,7 @@ export default function ConversationsView({
   projects: { id: string; name: string }[];
 }) {
   const router = useRouter();
-  const [conversations, setConversations] = useMockStore<Conversation[]>(CONVERSATIONS_KEY, CONVERSATIONS_SEED);
+  const [conversations, setConversations] = useConversations();
   const [query, setQuery] = useState('');
   const [projectFilter, setProjectFilter] = useState('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
@@ -63,7 +65,7 @@ export default function ConversationsView({
   const [moving, setMoving] = useState<Conversation | null>(null);
   const conversationActions = useConversationActions();
   const [newTitle, setNewTitle] = useState('');
-  const [newProject, setNewProject] = useState(CONVERSATION_PROJECTS[0].id);
+  const [newProject, setNewProject] = useState(DEV_BYPASS ? CONVERSATION_PROJECTS[0].id : STANDALONE_PROJECT.id);
   const [newCategory, setNewCategory] = useState<Category>('Test Cases');
 
   // Support "New conversation" deep link from the command palette. Runs as a
@@ -109,8 +111,9 @@ export default function ConversationsView({
   }, [conversations]);
 
   const projectOptions = useMemo(() => {
-    const fromSeeds = CONVERSATION_PROJECTS.map((p) => ({ value: p.id, label: p.name }));
-    const seedNames = new Set(CONVERSATION_PROJECTS.map((p) => p.name));
+    // [BACKEND] real mode: only the user's real projects (demo projects don't exist in the database)
+    const fromSeeds = DEV_BYPASS ? CONVERSATION_PROJECTS.map((p) => ({ value: p.id, label: p.name })) : [];
+    const seedNames = new Set(fromSeeds.map((p) => p.label));
     // [SEPYANT 2.2] Dedupe by id OR name — seed rows and server projects share
     // ids in the dev demo, and a renamed project would otherwise produce a
     // duplicate option (and a duplicate React key).

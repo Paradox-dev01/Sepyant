@@ -2,8 +2,11 @@
 
 import { useState, useCallback, useEffect, useMemo } from 'react';
 import { DEV_BYPASS } from '@/lib/dev-bypass';
-import { useDocuments } from '@/lib/real-data';
-import { ClipboardList, FolderOpen, History, LayoutDashboard, Lock, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { useDocuments, useConversations } from '@/lib/real-data';
+import { ConversationMenu } from '@/components/conversations/ConversationManage';
+import { ClipboardList, FolderOpen, History, LayoutDashboard, Lock, MessageSquare, PanelLeftClose, PanelLeftOpen, Pin, Users } from 'lucide-react';
+import ProjectAccessPanel from '@/components/projects/ProjectAccessPanel';
+import { permissionsFor, useProjectRoles } from '@/lib/project-roles';
 import { C, alpha } from '@/lib/theme';
 import AppSidebar from '@/components/workspace/AppSidebar';
 import IDEPanel from '@/components/workspace/IDEPanel';
@@ -11,7 +14,8 @@ import ChatPanel, { type ComposerPayload } from '@/components/workspace/ChatPane
 import ResourcesDrawer from '@/components/workspace/ResourcesDrawer';
 import { Divider } from '@/components/workspace/primitives';
 import { toast } from '@/components/shell/Toast';
-import { readMock, uid, useMockStore } from '@/lib/mock-store';
+import { readMock, relTime, uid, useMockStore } from '@/lib/mock-store';
+import { useServerResources, uploadStagedFile } from '@/lib/project-resources';
 import { RESOURCES_KEY, RESOURCES_SEED, resourcesSeedFor, type ProjectResource } from '@/lib/qa-mock/resources';
 import { generateMockOutput, OUTPUT_TYPES, type GeneratedOutput } from '@/lib/qa-mock/generation';
 import { DOCUMENTS_KEY, DOCUMENTS_SEED, type DocType, type QaDocument } from '@/lib/qa-mock/documents';
@@ -301,7 +305,10 @@ export default function Workspace({
   const [resourcesOpen, setResourcesOpen] = useState(false);
   // [SEPYANT 2.1] QA library store — "Save to project" files generated outputs here.
   const [docs, setDocs] = useDocuments(); // [BACKEND] real documents outside dev bypass
-  const projectResources = useMemo<ProjectResource[]>(() => resourceMap[project.id] || resourcesSeedFor(project.id) || [], [resourceMap, project.id]);
+  const mockResources = useMemo<ProjectResource[]>(() => resourceMap[project.id] || resourcesSeedFor(project.id) || [], [resourceMap, project.id]);
+  // [BACKEND] real mode: the composer picker lists the stored files + links
+  const serverResources = useServerResources(DEV_BYPASS ? null : project.id, userEmail);
+  const projectResources = DEV_BYPASS ? mockResources : serverResources.items;
   // [BACKEND] Real mode: files (Supabase Storage) and links (project_links)
   // come from the server, so the counters use those stored totals. Refreshed whenever the
   // resources panel closes (after uploads/deletes).
@@ -321,19 +328,28 @@ export default function Workspace({
       cancelled = true;
     };
   }, [project.id, resourcesOpen]);
+  const reloadServerResources = serverResources.reload;
+  useEffect(() => {
+    if (!resourcesOpen) void reloadServerResources();
+  }, [resourcesOpen, reloadServerResources]);
   const resourceTotal = DEV_BYPASS || storedFileCount === null
-    ? projectResources.length
+    ? mockResources.length
     : storedFileCount; // files + saved links
   // [SEPYANT 2.2] project conversations — the AI panel can reopen any of
   // them with full history; new conversations created here nest under this
   // project in the sidebar and on /conversations.
-  const [conversations, setConversations] = useMockStore<Conversation[]>(CONVERSATIONS_KEY, CONVERSATIONS_SEED);
+  const [conversations, setConversations] = useConversations();
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [historySignal, setHistorySignal] = useState(0);
   // [SEPYANT 2.2] central work-area section: overview | artifacts
-  const [section, setSection] = useState<'overview' | 'artifacts'>('artifacts');
+  const [section, setSection] = useState<'overview' | 'artifacts' | 'history' | 'access'>('artifacts');
   const [navCollapsed, setNavCollapsed] = useState(false);
   const projectLocked = project.locked === true;
+  // [ROLES] viewers (and "no access" members) get the read-only view
+  const projectRoles = useProjectRoles();
+  const perms = permissionsFor(projectRoles, project.id);
+  const viewOnly = !DEV_BYPASS && projectRoles.loaded && !perms.canEdit;
+  const readOnly = projectLocked || viewOnly;
   const knownProjectIds = useMemo(() => new Set(allProjects.map((p) => p.id)), [allProjects]);
   const projectConversations = useMemo(
     () =>
@@ -380,6 +396,13 @@ export default function Workspace({
   useEffect(() => {
     const chatId = new URLSearchParams(window.location.search).get('chat');
     if (!chatId) return;
+    if (!DEV_BYPASS) {
+      // [BACKEND] saved chats load from the server; select it by id and the
+      // panel shows it as soon as the list arrives.
+      setActiveConvId(chatId);
+      if (window.innerWidth < 768) setChatVisible(true);
+      return;
+    }
     const target = readMock<Conversation[]>(CONVERSATIONS_KEY, CONVERSATIONS_SEED).find((c) => c.id === chatId);
     if (!target) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot post-hydration URL deep-link (must not run during hydration render; same pattern as the responsive detection above)
@@ -574,7 +597,20 @@ export default function Workspace({
   }
 
   /** Save a staged attachment permanently as a project resource. */
-  function saveAttachmentAsResource(localId: string, att: { name: string; kind: 'file' | 'url'; size?: number }) {
+  function saveAttachmentAsResource(localId: string, att: { name: string; kind: 'file' | 'url'; size?: number }): void | Promise<boolean> {
+    if (!DEV_BYPASS) {
+      // [BACKEND] really upload the staged chat file to the project's storage
+      return uploadStagedFile(project.id, localId).then((err) => {
+        if (err) {
+          toast(err, 'error');
+          return false;
+        }
+        toast(`“${att.name}” saved to project resources`, 'success');
+        setStoredFileCount((n) => (n === null ? n : n + 1));
+        void serverResources.reload();
+        return true;
+      });
+    }
     const now = new Date().toISOString();
     const resource: ProjectResource = {
       id: uid('res'),
@@ -722,9 +758,10 @@ export default function Workspace({
             { key: 'overview', label: 'Overview', Icon: LayoutDashboard, count: null as number | null, onClick: () => setSection('overview') },
             { key: 'artifacts', label: 'Test plans & cases', Icon: ClipboardList, count: artifacts.length, onClick: () => setSection('artifacts') },
             { key: 'resources', label: 'Files & resources', Icon: FolderOpen, count: resourceTotal, onClick: () => { setSection('artifacts'); setResourcesOpen(true); } },
-            { key: 'history', label: 'Chat history', Icon: History, count: projectConversations.length, onClick: () => { setChatVisible(true); setHistorySignal((s) => s + 1); } },
+            { key: 'history', label: 'Chat history', Icon: History, count: projectConversations.length, onClick: () => setSection('history') },
+            ...(DEV_BYPASS ? [] : [{ key: 'access', label: 'Members & access', Icon: Users, count: null as number | null, onClick: () => setSection('access') }]),
           ].map(({ key, label, Icon, count, onClick }) => {
-            const active = (key === 'overview' && section === 'overview') || (key === 'artifacts' && section === 'artifacts');
+            const active = (key === 'overview' && section === 'overview') || (key === 'artifacts' && section === 'artifacts') || (key === 'history' && section === 'history') || (key === 'access' && section === 'access');
             return (
               <button
                 key={key}
@@ -768,6 +805,21 @@ export default function Workspace({
         <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0 }}>
           <div style={{ padding: '8px 20px', borderBottom: `1px solid ${C.border}`, fontSize: 12, color: C.fgMuted, display: 'flex', alignItems: 'center', gap: 10 }}>
             <span style={{ overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>{project.name}</span>
+            {perms.info && !perms.info.isPersonalWorkspace && (
+              <span title={`Workspace: ${perms.info.workspaceName}`} style={{ fontSize: 10.5, color: C.fgMuted, border: `1px solid ${C.border}`, borderRadius: 999, padding: '1px 8px', flexShrink: 0 }}>
+                {perms.info.workspaceName}
+              </span>
+            )}
+            {perms.info?.visibility === 'private' && (
+              <span title="Private project" style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 10.5, color: C.fgMuted, flexShrink: 0 }}>
+                <Lock size={10} /> Private
+              </span>
+            )}
+            {viewOnly && !projectLocked && (
+              <span title="Your role in this project can only view" style={{ fontSize: 10, fontWeight: 600, color: C.fgMuted, border: `1px solid ${C.border}`, padding: '2px 7px', borderRadius: 999, flexShrink: 0 }}>
+                View only
+              </span>
+            )}
             {projectLocked && (
               <span
                 title="This project is locked — read-only until unlocked from the sidebar menu"
@@ -813,10 +865,60 @@ export default function Workspace({
               resourceCount={resourceTotal}
               locked={projectLocked}
               onOpenArtifacts={() => setSection('artifacts')}
-              onOpenHistory={() => { setChatVisible(true); setHistorySignal((s) => s + 1); }}
+              onOpenHistory={() => setSection('history')}
             />
+          ) : section === 'access' ? (
+            <ProjectAccessPanel projectId={project.id} />
+          ) : section === 'history' ? (
+            /* [UI FIX] Chat history of this project, in the centre panel.
+               Clicking a chat opens it in the right panel. */
+            <div style={{ flex: 1, overflowY: 'auto', padding: '20px 28px' }}>
+              <div style={{ fontSize: 15, fontWeight: 600, color: C.fg, marginBottom: 4 }}>Chat history</div>
+              <div style={{ fontSize: 12, color: C.fgMuted, marginBottom: 16 }}>
+                {projectConversations.length} chat{projectConversations.length === 1 ? '' : 's'} in this project · click one to open it in the chat panel
+              </div>
+              {projectConversations.length === 0 ? (
+                <div style={{ fontSize: 12.5, color: C.fgMuted, padding: '24px 0' }}>No chats in this project yet.</div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {[...projectConversations]
+                    .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+                    .map((c) => {
+                      const isOpen = c.id === activeConvId;
+                      const openChat = () => {
+                        setActiveConvId(c.id);
+                        setChatVisible(true);
+                      };
+                      return (
+                        <div
+                          key={c.id}
+                          style={{ display: 'flex', alignItems: 'center', gap: 4, borderRadius: 8, border: `1px solid ${isOpen ? C.accent : C.border}`, background: isOpen ? alpha(C.accent, 8) : C.surface, paddingRight: 6 }}
+                        >
+                        <button
+                          onClick={openChat}
+                          style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 10, textAlign: 'left', padding: '10px 12px', border: 'none', background: 'transparent', color: C.fg, cursor: 'pointer' }}
+                        >
+                          <MessageSquare size={14} style={{ flexShrink: 0, color: C.fgMuted }} />
+                          <span style={{ flex: 1, minWidth: 0 }}>
+                            <span style={{ display: 'block', fontSize: 13, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.title}</span>
+                            <span style={{ display: 'block', fontSize: 11, color: C.fgMuted, marginTop: 2 }}>
+                              {c.messages.length} message{c.messages.length === 1 ? '' : 's'} · updated {relTime(c.updatedAt)}
+                              {c.archived ? ' · archived' : ''}
+                            </span>
+                          </span>
+                          {c.pinned && <Pin size={11} color={C.warning} aria-label="Pinned" />}
+                          {c.locked && <Lock size={11} color={C.warning} aria-label="Locked" />}
+                        </button>
+                        {/* rename, pin, archive, lock, move, delete */}
+                        <ConversationMenu conversation={c} projects={allProjects} onOpen={openChat} align="right" />
+                        </div>
+                      );
+                    })}
+                </div>
+              )}
+            </div>
           ) : (
-            <IDEPanel artifacts={artifacts} onUpdate={setArtifacts} readOnly={projectLocked} />
+            <IDEPanel artifacts={artifacts} onUpdate={setArtifacts} readOnly={readOnly} />
           )}
         </div>
 
@@ -898,13 +1000,14 @@ export default function Workspace({
             historyProjects={allProjects}
             onSelectConversation={(id) => setActiveConvId(id)}
             historySignal={historySignal}
-            projectLocked={projectLocked}
+            projectLocked={readOnly}
+            readOnlyReason={viewOnly && !projectLocked ? `You have view-only access to this project (${perms.role || 'no'} role). Ask a project admin for editor access.` : undefined}
           />
         </div>
       )}
 
       {/* [SEPYANT 2.1] project resources slide-over */}
-      {resourcesOpen && <ResourcesDrawer projectId={project.id} projectName={project.name} demoUser={userEmail} onClose={() => setResourcesOpen(false)} />}
+      {resourcesOpen && <ResourcesDrawer projectId={project.id} projectName={project.name} demoUser={userEmail} readOnly={viewOnly} onClose={() => setResourcesOpen(false)} />}
 
       {/* [FRONTEND-FIRST FIX] close button over the mobile chat overlay */}
       {isMobile && chatVisible && (
@@ -1033,7 +1136,10 @@ function OverviewSection({
         </div>
 
         <p style={{ fontSize: 11, color: C.fgMuted, lineHeight: 1.6, margin: 0, borderTop: `1px solid ${C.border}`, paddingTop: 12 }}>
-          Counts come from this project's stored test plans and your browser's local conversations and resources. Test runs and execution tracking are not implemented yet — approving cases marks them ready for export and script generation.
+          {DEV_BYPASS
+            ? "Counts come from this project's stored test plans and your browser's local conversations and resources."
+            : "Counts come from this project's saved test plans, chats, files and links."}{' '}
+          Test runs and execution tracking are not implemented yet — approving cases marks them ready for export and script generation.
         </p>
       </div>
     </div>

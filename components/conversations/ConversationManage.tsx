@@ -12,6 +12,7 @@
 // ============================================================================
 
 import { useMemo, useState } from 'react';
+import { useConversations } from '@/lib/real-data';
 import { useRouter } from 'next/navigation';
 import { C, alpha } from '@/lib/theme';
 import { Button, Field, IconBtn, Menu, Modal, Select, inputStyle } from '@/components/shell/bits';
@@ -42,7 +43,7 @@ export function ThreeDotsTrigger({ label }: { label: string }) {
 
 // ------------------------------------------------------------- mutations
 export function useConversationActions() {
-  const [, setConversations] = useMockStore<Conversation[]>(CONVERSATIONS_KEY, CONVERSATIONS_SEED);
+  const [, setConversations] = useConversations();
 
   return useMemo(
     () => ({

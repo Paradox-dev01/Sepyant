@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { canManageRole, getProjectRole } from '@/lib/server/project-role';
 import { createClient, createAdminClient } from '@/lib/supabase/server';
 
 // ============================================================================
@@ -26,6 +27,7 @@ const PatchSchema = z
     description: z.string().max(5000, 'description must be at most 5000 characters').nullable().optional(),
     archived: z.boolean().optional(),
     locked: z.boolean().optional(),
+    workspace_id: z.guid().optional(), // move to another workspace (admin there)
   })
   .strict()
   .refine((v) => Object.keys(v).length > 0, 'Nothing to update');
@@ -52,13 +54,19 @@ async function loadProject(ctx: RouteContext) {
     return { error: NextResponse.json({ error: 'Project not found' }, { status: 404 }) };
   }
 
-  return { supabase, project };
+  return { supabase, project, user };
 }
 
 export async function PATCH(req: NextRequest, ctx: RouteContext) {
   const loaded = await loadProject(ctx);
   if ('error' in loaded) return loaded.error;
-  const { supabase, project } = loaded;
+  const { supabase, project, user } = loaded;
+
+  // [ROLES] renaming, archiving, locking and moving need project admin rights
+  const access = await getProjectRole(supabase, user.id, project.id);
+  if (!canManageRole(access?.role || null)) {
+    return NextResponse.json({ error: 'Only the project admin, the workspace owner or a workspace admin can change this project.' }, { status: 403 });
+  }
 
   let rawBody: unknown;
   try {
@@ -116,7 +124,14 @@ async function listAllPaths(storage: StorageApi, bucket: string, prefix: string)
 export async function DELETE(_req: NextRequest, ctx: RouteContext) {
   const loaded = await loadProject(ctx);
   if ('error' in loaded) return loaded.error;
-  const { supabase, project } = loaded;
+  const { supabase, project, user } = loaded;
+
+  // [ROLES] check delete rights BEFORE removing any files: the file cleanup
+  // below uses admin rights, so a viewer or editor must be stopped here.
+  const access = await getProjectRole(supabase, user.id, project.id);
+  if (!canManageRole(access?.role || null)) {
+    return NextResponse.json({ error: 'Only the project admin, the workspace owner or a workspace admin can delete this project.' }, { status: 403 });
+  }
 
   if (project.locked) {
     return NextResponse.json({ error: 'Project is locked. Unlock it before deleting.' }, { status: 409 });

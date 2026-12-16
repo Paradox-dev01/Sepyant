@@ -140,8 +140,23 @@ export function initialsOf(name: string): string {
   if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
-export function Avatar({ name, size = 26, color, title }: { name: string; size?: number; color?: string; title?: string }) {
+export function Avatar({ name, size = 26, color, title, src }: { name: string; size?: number; color?: string; title?: string; src?: string | null }) {
   const bg = color || avatarColor(name);
+  const [broken, setBroken] = useState(false);
+  // [ACCOUNT] profile photo when there is one (falls back to initials)
+  if (src && !broken) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element -- small external/user photos, no optimisation needed
+      <img
+        src={src}
+        alt={name}
+        title={title || name}
+        referrerPolicy="no-referrer"
+        onError={() => setBroken(true)}
+        style={{ width: size, height: size, borderRadius: '50%', objectFit: 'cover', flexShrink: 0, display: 'inline-block' }}
+      />
+    );
+  }
   return (
     <span
       title={title || name}

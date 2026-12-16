@@ -1,10 +1,12 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { createClient } from '@/lib/supabase/client';
 import { DEV_BYPASS } from '@/lib/dev-bypass';
+import { nextFromLocation } from '@/lib/safe-next';
+import PasswordInput from '@/components/auth/PasswordInput';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -18,6 +20,15 @@ export default function LoginPage() {
   const [needsConfirmation, setNeedsConfirmation] = useState(false);
   const [resendStatus, setResendStatus] = useState<'idle' | 'sending' | 'sent'>('idle');
   const [loading, setLoading] = useState(false);
+  // [AUTH] keep ?next= when switching to sign-up (set after load to avoid a
+  // server/browser mismatch)
+  const [signupHref, setSignupHref] = useState('/signup');
+  const [accountDeleted, setAccountDeleted] = useState(false);
+  useEffect(() => {
+    if (window.location.search.includes('next=')) setSignupHref(`/signup${window.location.search}`);
+    // [ACCOUNT] arriving from Settings → Account → Delete account
+    if (new URLSearchParams(window.location.search).get('deleted') === '1') setAccountDeleted(true);
+  }, []);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -49,7 +60,8 @@ export default function LoginPage() {
       return;
     }
 
-    router.push('/projects');
+    // [AUTH] back to where the user was going (e.g. an invite link)
+    router.push(nextFromLocation());
     router.refresh();
   }
 
@@ -64,7 +76,7 @@ export default function LoginPage() {
     if (!supabase) return; // [FRONTEND-FIRST DEV BYPASS] no Supabase client in dev mode
     await supabase.auth.signInWithOAuth({
       provider: 'google',
-      options: { redirectTo: `${window.location.origin}/auth/callback` },
+      options: { redirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(nextFromLocation())}` },
     });
   }
 
@@ -91,6 +103,12 @@ export default function LoginPage() {
               Enter the app (dev) →
             </Link>
           </div>
+        )}
+
+        {accountDeleted && (
+          <p className="text-sm mb-4 bg-success/10 border border-success/40 rounded-lg px-3 py-2">
+            Your account has been deleted. Thank you for using Sepyant.
+          </p>
         )}
 
         {error && (
@@ -127,15 +145,21 @@ export default function LoginPage() {
           required
           className="w-full mb-3 px-3 py-2.5 rounded-lg bg-background border border-border text-sm focus:outline-none focus:border-primary transition-colors"
         />
-        <label htmlFor="login-password" className="text-xs text-muted mb-1.5 block">Password</label>
-        <input
+        <div className="flex items-center justify-between mb-1.5">
+          <label htmlFor="login-password" className="text-xs text-muted block">Password</label>
+          <Link href="/forgot-password" className="text-xs text-primary hover:underline">
+            Forgot password?
+          </Link>
+        </div>
+        <PasswordInput
+          wrapperClassName="mb-5"
           id="login-password"
-          type="password"
+          autoComplete="current-password"
           placeholder="••••••••"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           required
-          className="w-full mb-5 px-3 py-2.5 rounded-lg bg-background border border-border text-sm focus:outline-none focus:border-primary transition-colors"
+          className="w-full px-3 py-2.5 rounded-lg bg-background border border-border text-sm focus:outline-none focus:border-primary transition-colors"
         />
         <button
           type="submit"
@@ -167,7 +191,10 @@ export default function LoginPage() {
 
         <p className="text-muted text-sm mt-5 text-center">
           No account?{' '}
-          <Link href="/signup" className="text-primary hover:underline">
+          <Link
+            href={signupHref}
+            className="text-primary hover:underline"
+          >
             Sign up
           </Link>
         </p>

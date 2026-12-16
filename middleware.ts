@@ -46,10 +46,37 @@ export async function middleware(request: NextRequest) {
     }
   );
 
-  await supabase.auth.getUser();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  // [2FA] Users who turned on two-factor sign-in must enter their code
+  // before anything else. (The database refuses them too until then.)
+  if (user) {
+    const path = request.nextUrl.pathname;
+    const open = MFA_OPEN_PATHS.some((p) => path === p || path.startsWith(p + '/'));
+    if (!open) {
+      const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+      if (aal && aal.nextLevel === 'aal2' && aal.currentLevel !== 'aal2') {
+        if (path.startsWith('/api/')) {
+          return NextResponse.json({ error: 'Two-factor sign-in required: enter your code first.' }, { status: 401 });
+        }
+        const url = request.nextUrl.clone();
+        url.pathname = '/mfa';
+        url.search = `?next=${encodeURIComponent(path + request.nextUrl.search)}`;
+        const redirect = NextResponse.redirect(url);
+        // keep any refreshed session cookies
+        response.cookies.getAll().forEach((c) => redirect.cookies.set(c));
+        return redirect;
+      }
+    }
+  }
 
   return response;
 }
+
+// pages a half-signed-in (password only) 2FA user may still open
+const MFA_OPEN_PATHS = ['/mfa', '/login', '/signup', '/forgot-password', '/auth', '/icon.svg'];
 
 export const config = {
   matcher: ['/((?!_next/static|_next/image|favicon.ico).*)'],

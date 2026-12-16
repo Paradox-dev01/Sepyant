@@ -16,7 +16,7 @@
 // ============================================================================
 
 import { useEffect, useRef, useState } from 'react';
-import { History, Loader2, Lock, Maximize2, MessageSquarePlus, Minimize2, PanelLeftClose, Pin } from 'lucide-react';
+import { History, Loader2, Lock, Maximize2, MessageSquarePlus, Minimize2, PanelLeftClose, Pin, X } from 'lucide-react';
 import { C, alpha } from '@/lib/theme';
 import { IBtn } from './primitives';
 import ResourceBar from './composer/ResourceBar';
@@ -88,6 +88,7 @@ export default function ChatPanel({
   onSelectConversation,
   historySignal = 0,
   projectLocked = false,
+  readOnlyReason,
 }: {
   messages: Msg[];
   streaming: boolean;
@@ -96,7 +97,7 @@ export default function ChatPanel({
   projectName: string;
   demoUser: string;
   projectResources: ProjectResource[];
-  onSaveAttachmentAsResource?: (localId: string, att: { name: string; kind: 'file' | 'url'; size?: number }) => void;
+  onSaveAttachmentAsResource?: (localId: string, att: { name: string; kind: 'file' | 'url'; size?: number }) => void | Promise<boolean>;
   onRegenerateOutput?: (messageIndex: number) => void;
   onRefineOutput?: (messageIndex: number, instructions: string) => void;
   onSaveOutputToProject?: (messageIndex: number) => string | null | void;
@@ -109,6 +110,8 @@ export default function ChatPanel({
   onSelectConversation?: (id: string) => void;
   historySignal?: number;
   projectLocked?: boolean;
+  /** [ROLES] shown instead of the "project is locked" text when read-only comes from the user's role */
+  readOnlyReason?: string;
 }) {
   const [input, setInput] = useState('');
   const [mode, setMode] = useState<ChatMode>('ask');
@@ -310,29 +313,46 @@ export default function ChatPanel({
       {/* [SEPYANT 2.2] project chat history — searchable list of this
           project's conversations; the full three-dot menu comes from the
           shared ConversationMenu module. */}
+      {/* [UI FIX] The history now covers the whole chat panel (instead of a
+          small strip squeezed at the top) and closes when a chat is picked.
+          Chat actions (rename, pin, delete...) live in the centre panel's
+          Chat history list, so this quick picker has no menus. */}
       {historyOpen && onSelectConversation && (
-        <div style={{ borderBottom: `1px solid ${C.border}`, padding: '8px 10px', background: C.surface, flexShrink: 0, maxHeight: 280, overflowY: 'auto' }}>
+        <div style={{ position: 'absolute', inset: 0, zIndex: 30, background: C.sidebar, display: 'flex', flexDirection: 'column', padding: '10px 12px', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <History size={14} color={C.fgMuted} />
+            <span style={{ flex: 1, fontSize: 13, fontWeight: 600, color: C.fg }}>Chat history</span>
+            <button
+              onClick={() => setHistoryOpen(false)}
+              title="Close chat history"
+              aria-label="Close chat history"
+              style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 26, height: 26, borderRadius: 6, border: 'none', background: 'transparent', color: C.fgMuted, cursor: 'pointer' }}
+            >
+              <X size={14} />
+            </button>
+          </div>
           <input
             type="search"
             value={historyQuery}
             onChange={(e) => setHistoryQuery(e.target.value)}
             placeholder="Search this project's conversations…"
             aria-label="Search project conversations"
-            style={{ width: '100%', padding: '6px 9px', borderRadius: 6, border: `1px solid ${C.border}`, background: C.surface2, color: C.fg, fontSize: 11.5, outline: 'none', boxSizing: 'border-box', marginBottom: 6 }}
+            style={{ width: '100%', padding: '7px 10px', borderRadius: 6, border: `1px solid ${C.border}`, background: C.surface2, color: C.fg, fontSize: 12, outline: 'none', boxSizing: 'border-box' }}
           />
+          <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 2 }}>
           {filteredHistory.length === 0 ? (
             <div style={{ fontSize: 11, color: C.fgMuted, padding: '6px 2px' }}>
               {historyConversations.length === 0 ? 'No conversations in this project yet — create one with the + button.' : 'No conversations match your search.'}
             </div>
           ) : (
             filteredHistory.map((c) => (
-              <div key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 4, borderRadius: 6, background: conversation?.id === c.id ? C.surface2 : 'transparent', padding: '3px 4px' }}>
+              <div key={c.id} style={{ display: 'flex', alignItems: 'center', borderRadius: 6, background: conversation?.id === c.id ? C.surface2 : 'transparent' }}>
                 <button
                   onClick={() => {
                     onSelectConversation(c.id);
                     setHistoryOpen(false);
                   }}
-                  style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 6, background: 'none', border: 'none', color: C.fgDim, cursor: 'pointer', fontSize: 11.5, textAlign: 'left', padding: '3px 4px' }}
+                  style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 6, background: 'none', border: 'none', color: C.fgDim, cursor: 'pointer', fontSize: 12, textAlign: 'left', padding: '8px 8px' }}
                 >
                   <span style={{ overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis', flex: 1 }}>
                     {c.pinned && <Pin size={10} color={C.warning} aria-label="Pinned" />} {c.title}
@@ -342,10 +362,10 @@ export default function ChatPanel({
                     {relTime(c.updatedAt)}
                   </span>
                 </button>
-                <ConversationMenu conversation={c} projects={historyProjects} align="right" />
               </div>
             ))
           )}
+          </div>
         </div>
       )}
 
@@ -473,7 +493,7 @@ export default function ChatPanel({
         {convActive && !DEV_BYPASS && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: alpha(C.accent, 8), border: `1px solid ${alpha(C.accent, 30)}`, borderRadius: 8, padding: '7px 10px' }}>
             <span style={{ fontSize: 11, color: C.fgDim, flex: 1, lineHeight: 1.45 }}>
-              Saved chats are demo for now — nothing here is saved to the project. Use Session to generate real test plans and documents.
+              Chats are saved, but replies here are sample text until the AI model is connected. Use Session to generate real test plans and documents.
             </span>
             {onExitConversation && (
               <button
@@ -489,7 +509,7 @@ export default function ChatPanel({
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: alpha(C.warning, 6), border: `1px solid ${alpha(C.warning, 27)}`, borderRadius: 8, padding: '7px 10px' }}>
             <Lock size={12} color={C.warning} />
             <span style={{ fontSize: 11, color: C.warning, flex: 1 }}>
-              {projectLocked ? 'This project is locked — its conversations are read-only until you unlock it from the sidebar menu.' : 'This conversation is locked — read-only until unlocked.'}
+              {projectLocked ? readOnlyReason || 'This project is locked — its conversations are read-only until you unlock it from the sidebar menu.' : 'This conversation is locked — read-only until unlocked.'}
             </span>
           </div>
         )}
@@ -610,13 +630,16 @@ export default function ChatPanel({
           onAttachmentsChange={setAttachments}
           selectedResourceIds={resourceIds}
           onToggleResource={toggleResource}
-          onSaveAttachmentAsResource={(localId) => {
+          onSaveAttachmentAsResource={onSaveAttachmentAsResource ? (localId) => {
             const att = attachments.find((a) => a.localId === localId);
-            if (att && att.kind === 'file' && onSaveAttachmentAsResource) {
-              onSaveAttachmentAsResource(localId, { name: att.name, kind: 'file', size: att.size });
-              setAttachments((prev) => prev.map((a) => (a.localId === localId && a.kind === 'file' ? { ...a, savedAsResource: true } : a)));
+            if (att && att.kind === 'file') {
+              // [BACKEND] real uploads resolve to false on failure — keep the button then
+              void Promise.resolve(onSaveAttachmentAsResource(localId, { name: att.name, kind: 'file', size: att.size })).then((ok) => {
+                if (ok === false) return;
+                setAttachments((prev) => prev.map((a) => (a.localId === localId && a.kind === 'file' ? { ...a, savedAsResource: true } : a)));
+              });
             }
-          }}
+          } : undefined}
         />
 
         <div style={{ background: C.surface2, border: `1px solid ${C.border}`, borderRadius: 10, overflow: 'hidden' }}>
@@ -706,7 +729,7 @@ export default function ChatPanel({
           </div>
           ) : (
           <div>
-            Test Plan and Test Cases are generated by AI and saved to the project. Other output types use sample content for now (saving them to the project is real). Chat history stays in this browser until the AI phase.
+            Test Plan and Test Cases are generated by AI and saved to the project. Other output types use sample content for now (saving them to the project is real). Saved chats are stored in your account.
           </div>
           )}
         </div>

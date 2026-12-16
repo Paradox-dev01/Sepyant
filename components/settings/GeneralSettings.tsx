@@ -253,6 +253,22 @@ export default function GeneralSettings({ userEmail }: { userEmail: string }) {
             <div style={{ fontSize: 11.5, color: C.fgMuted, marginTop: 2 }}>Signed in to this workspace</div>
           </div>
           <button
+            onClick={() => router.push('/settings/account')}
+            style={{
+              fontSize: 13,
+              padding: '8px 16px',
+              borderRadius: 8,
+              border: `1px solid ${C.border}`,
+              background: C.surface2,
+              color: C.fg,
+              cursor: 'pointer',
+              fontWeight: 600,
+              flexShrink: 0,
+            }}
+          >
+            Manage account
+          </button>
+          <button
             onClick={() => void handleSignOut()}
             style={{
               fontSize: 13,

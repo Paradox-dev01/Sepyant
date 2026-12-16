@@ -22,6 +22,7 @@ import {
   Network,
   SlidersHorizontal,
   Sun,
+  UserCog,
 } from 'lucide-react';
 import { C, alpha, useTheme } from '@/lib/theme';
 import { createClient } from '@/lib/supabase/client';
@@ -30,6 +31,7 @@ import ToastHost from '@/components/shell/Toast';
 
 const NAV: { href: string; label: string; sub: string; Icon: typeof SlidersHorizontal; exact?: boolean }[] = [
   { href: '/settings', label: 'General', sub: 'Workspace defaults', Icon: SlidersHorizontal, exact: true },
+  { href: '/settings/account', label: 'Account', sub: 'Profile, email, password', Icon: UserCog },
   { href: '/settings/plan', label: 'Plan & Usage', sub: 'Limits and billing', Icon: CreditCard },
   { href: '/settings/gateway', label: 'Models & Gateway', sub: 'Gateway status, models and activity', Icon: Gauge },
   { href: '/settings/routing', label: 'Routing & Fallback', sub: 'Model switching rules', Icon: Network },
@@ -395,7 +397,7 @@ export default function SettingsShell({ userEmail, children }: { userEmail: stri
                     role="menuitem"
                     onClick={() => {
                       setAccountOpen(false);
-                      router.push('/settings');
+                      router.push('/settings/account');
                     }}
                     style={accountMenuItem()}
                     onMouseEnter={(e) => (e.currentTarget.style.background = alpha(C.border, 50))}

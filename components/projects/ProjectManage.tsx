@@ -14,7 +14,8 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { C } from '@/lib/theme';
 import { DEV_BYPASS } from '@/lib/dev-bypass';
-import { Button, Field, Menu, Modal, inputStyle } from '@/components/shell/bits';
+import { Button, Field, Menu, Modal, Select, inputStyle } from '@/components/shell/bits';
+import { permissionsFor, reloadProjectRoles, useProjectRoles } from '@/lib/project-roles';
 import { toast } from '@/components/shell/Toast';
 import { ThreeDotsTrigger, useConversationActions } from '@/components/conversations/ConversationManage';
 
@@ -31,7 +32,7 @@ export function useProjectActions() {
 
   async function patchProject(
     id: string,
-    patch: { name?: string; description?: string | null; archived?: boolean; locked?: boolean },
+    patch: { name?: string; description?: string | null; archived?: boolean; locked?: boolean; workspace_id?: string },
     successMsg?: string
   ): Promise<boolean> {
     try {
@@ -46,6 +47,7 @@ export function useProjectActions() {
         return false;
       }
       router.refresh();
+      void reloadProjectRoles();
       if (successMsg) toast(successMsg, 'success');
       return true;
     } catch {
@@ -63,6 +65,10 @@ export function useProjectActions() {
     },
     async setProjectArchived(id: string, archived: boolean): Promise<boolean> {
       return patchProject(id, { archived }, archived ? 'Project archived — find it under Archived on the Projects page' : 'Project restored');
+    },
+    /** [ROLES] Moves the project to another workspace (admin there). */
+    async moveProject(id: string, workspaceId: string, workspaceName: string): Promise<boolean> {
+      return patchProject(id, { workspace_id: workspaceId }, `Moved to ${workspaceName}`);
     },
     async setProjectLocked(id: string, locked: boolean): Promise<boolean> {
       return patchProject(id, { locked }, locked ? 'Project locked — read-only until unlocked' : 'Project unlocked');
@@ -98,8 +104,14 @@ export function ProjectMenu({ project, onOpen, align = 'right' }: { project: Pro
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState('');
   const [deleting, setDeleting] = useState(false);
-  const canManage = true; // real endpoints exist now (see useProjectActions)
+  // [ROLES] rename/archive/lock/move/delete need project admin rights
+  const roles = useProjectRoles();
+  const perms = permissionsFor(roles, project.id);
+  const canManage = perms.canManage;
   const locked = project.locked === true;
+  const [moving, setMoving] = useState(false);
+  const moveTargets = roles.moveTargets.filter((w) => w.id !== perms.info?.workspaceId);
+  const [moveTo, setMoveTo] = useState('');
 
   return (
     <>
@@ -122,6 +134,9 @@ export function ProjectMenu({ project, onOpen, align = 'right' }: { project: Pro
           locked
             ? { label: 'Unlock', disabled: !canManage, onSelect: () => void actions.setProjectLocked(project.id, false) }
             : { label: 'Lock', disabled: !canManage, onSelect: () => void actions.setProjectLocked(project.id, true) },
+          ...(!DEV_BYPASS && canManage && moveTargets.length > 0
+            ? [{ label: 'Move to workspace…', disabled: locked, onSelect: () => { setMoveTo(moveTargets[0].id); setMoving(true); } }]
+            : []),
           {
             label: 'Delete…',
             danger: true,
@@ -158,6 +173,36 @@ export function ProjectMenu({ project, onOpen, align = 'right' }: { project: Pro
               }}
             >
               Save
+            </Button>
+          </div>
+        </Modal>
+      )}
+      {moving && (
+        <Modal title="Move project" onClose={() => setMoving(false)} width={440}>
+          <p style={{ fontSize: 12.5, color: C.fgDim, lineHeight: 1.55, margin: '0 0 10px' }}>
+            Move “{project.name}” from <b>{perms.info?.workspaceName}</b> to another workspace. Members of the new workspace will get access
+            according to their roles there; per-project access you set stays.
+          </p>
+          <Field label="Move to">
+            <Select
+              ariaLabel="Target workspace"
+              value={moveTo}
+              onChange={setMoveTo}
+              options={moveTargets.map((w) => ({ value: w.id, label: w.isPersonal ? `${w.name} (personal)` : w.name }))}
+            />
+          </Field>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 12 }}>
+            <Button onClick={() => setMoving(false)}>Cancel</Button>
+            <Button
+              variant="primary"
+              disabled={!moveTo}
+              onClick={() => {
+                const target = moveTargets.find((w) => w.id === moveTo);
+                if (target) void actions.moveProject(project.id, target.id, target.name);
+                setMoving(false);
+              }}
+            >
+              Move project
             </Button>
           </div>
         </Modal>
