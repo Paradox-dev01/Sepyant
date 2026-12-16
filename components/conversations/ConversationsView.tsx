@@ -8,6 +8,7 @@
 // ============================================================================
 
 import { useEffect, useMemo, useState } from 'react';
+import { useConversations } from '@/lib/real-data';
 import { useRouter } from 'next/navigation';
 import {
   Archive,
@@ -51,7 +52,7 @@ export default function ConversationsView({
   projects: { id: string; name: string }[];
 }) {
   const router = useRouter();
-  const [conversations, setConversations] = useMockStore<Conversation[]>(CONVERSATIONS_KEY, CONVERSATIONS_SEED);
+  const [conversations, setConversations] = useConversations();
   const [query, setQuery] = useState('');
   const [projectFilter, setProjectFilter] = useState('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');

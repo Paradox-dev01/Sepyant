@@ -14,6 +14,7 @@
 // ============================================================================
 
 import { useMemo, useState } from 'react';
+import { useConversations } from '@/lib/real-data';
 import { useRouter } from 'next/navigation';
 import { ArchiveRestore, FolderKanban, Lock, MessageSquare, MessageSquarePlus, Plus } from 'lucide-react';
 import { C, alpha } from '@/lib/theme';
@@ -49,7 +50,7 @@ export default function ProjectsOverview({
   projects: DashboardProject[];
 }) {
   const router = useRouter();
-  const [conversations] = useMockStore<Conversation[]>(CONVERSATIONS_KEY, CONVERSATIONS_SEED);
+  const [conversations] = useConversations();
   const { setProjectArchived } = useProjectActions();
   const [showArchived, setShowArchived] = useState(false);
 
@@ -300,7 +301,7 @@ function ProjectCard({ p }: { p: DashboardProject & { convCount: number; lastAct
 // ------------------------------------------------------ new conversation
 function NewConversationCard({ projects }: { projects: DashboardProject[] }) {
   const router = useRouter();
-  const [, setConversations] = useMockStore<Conversation[]>(CONVERSATIONS_KEY, CONVERSATIONS_SEED);
+  const [, setConversations] = useConversations();
   const [title, setTitle] = useState('');
   const [dest, setDest] = useState(STANDALONE_PROJECT.id);
   const [creating, setCreating] = useState(false);

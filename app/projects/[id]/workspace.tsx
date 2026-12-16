@@ -2,8 +2,9 @@
 
 import { useState, useCallback, useEffect, useMemo } from 'react';
 import { DEV_BYPASS } from '@/lib/dev-bypass';
-import { useDocuments } from '@/lib/real-data';
-import { ClipboardList, FolderOpen, History, LayoutDashboard, Lock, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { useDocuments, useConversations } from '@/lib/real-data';
+import { ConversationMenu } from '@/components/conversations/ConversationManage';
+import { ClipboardList, FolderOpen, History, LayoutDashboard, Lock, MessageSquare, PanelLeftClose, PanelLeftOpen, Pin } from 'lucide-react';
 import { C, alpha } from '@/lib/theme';
 import AppSidebar from '@/components/workspace/AppSidebar';
 import IDEPanel from '@/components/workspace/IDEPanel';
@@ -11,7 +12,7 @@ import ChatPanel, { type ComposerPayload } from '@/components/workspace/ChatPane
 import ResourcesDrawer from '@/components/workspace/ResourcesDrawer';
 import { Divider } from '@/components/workspace/primitives';
 import { toast } from '@/components/shell/Toast';
-import { readMock, uid, useMockStore } from '@/lib/mock-store';
+import { readMock, relTime, uid, useMockStore } from '@/lib/mock-store';
 import { RESOURCES_KEY, RESOURCES_SEED, resourcesSeedFor, type ProjectResource } from '@/lib/qa-mock/resources';
 import { generateMockOutput, OUTPUT_TYPES, type GeneratedOutput } from '@/lib/qa-mock/generation';
 import { DOCUMENTS_KEY, DOCUMENTS_SEED, type DocType, type QaDocument } from '@/lib/qa-mock/documents';
@@ -327,11 +328,11 @@ export default function Workspace({
   // [SEPYANT 2.2] project conversations — the AI panel can reopen any of
   // them with full history; new conversations created here nest under this
   // project in the sidebar and on /conversations.
-  const [conversations, setConversations] = useMockStore<Conversation[]>(CONVERSATIONS_KEY, CONVERSATIONS_SEED);
+  const [conversations, setConversations] = useConversations();
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [historySignal, setHistorySignal] = useState(0);
   // [SEPYANT 2.2] central work-area section: overview | artifacts
-  const [section, setSection] = useState<'overview' | 'artifacts'>('artifacts');
+  const [section, setSection] = useState<'overview' | 'artifacts' | 'history'>('artifacts');
   const [navCollapsed, setNavCollapsed] = useState(false);
   const projectLocked = project.locked === true;
   const knownProjectIds = useMemo(() => new Set(allProjects.map((p) => p.id)), [allProjects]);
@@ -380,6 +381,13 @@ export default function Workspace({
   useEffect(() => {
     const chatId = new URLSearchParams(window.location.search).get('chat');
     if (!chatId) return;
+    if (!DEV_BYPASS) {
+      // [BACKEND] saved chats load from the server; select it by id and the
+      // panel shows it as soon as the list arrives.
+      setActiveConvId(chatId);
+      if (window.innerWidth < 768) setChatVisible(true);
+      return;
+    }
     const target = readMock<Conversation[]>(CONVERSATIONS_KEY, CONVERSATIONS_SEED).find((c) => c.id === chatId);
     if (!target) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot post-hydration URL deep-link (must not run during hydration render; same pattern as the responsive detection above)
@@ -722,9 +730,9 @@ export default function Workspace({
             { key: 'overview', label: 'Overview', Icon: LayoutDashboard, count: null as number | null, onClick: () => setSection('overview') },
             { key: 'artifacts', label: 'Test plans & cases', Icon: ClipboardList, count: artifacts.length, onClick: () => setSection('artifacts') },
             { key: 'resources', label: 'Files & resources', Icon: FolderOpen, count: resourceTotal, onClick: () => { setSection('artifacts'); setResourcesOpen(true); } },
-            { key: 'history', label: 'Chat history', Icon: History, count: projectConversations.length, onClick: () => { setChatVisible(true); setHistorySignal((s) => s + 1); } },
+            { key: 'history', label: 'Chat history', Icon: History, count: projectConversations.length, onClick: () => setSection('history') },
           ].map(({ key, label, Icon, count, onClick }) => {
-            const active = (key === 'overview' && section === 'overview') || (key === 'artifacts' && section === 'artifacts');
+            const active = (key === 'overview' && section === 'overview') || (key === 'artifacts' && section === 'artifacts') || (key === 'history' && section === 'history');
             return (
               <button
                 key={key}
@@ -813,8 +821,56 @@ export default function Workspace({
               resourceCount={resourceTotal}
               locked={projectLocked}
               onOpenArtifacts={() => setSection('artifacts')}
-              onOpenHistory={() => { setChatVisible(true); setHistorySignal((s) => s + 1); }}
+              onOpenHistory={() => setSection('history')}
             />
+          ) : section === 'history' ? (
+            /* [UI FIX] Chat history of this project, in the centre panel.
+               Clicking a chat opens it in the right panel. */
+            <div style={{ flex: 1, overflowY: 'auto', padding: '20px 28px' }}>
+              <div style={{ fontSize: 15, fontWeight: 600, color: C.fg, marginBottom: 4 }}>Chat history</div>
+              <div style={{ fontSize: 12, color: C.fgMuted, marginBottom: 16 }}>
+                {projectConversations.length} chat{projectConversations.length === 1 ? '' : 's'} in this project · click one to open it in the chat panel
+              </div>
+              {projectConversations.length === 0 ? (
+                <div style={{ fontSize: 12.5, color: C.fgMuted, padding: '24px 0' }}>No chats in this project yet.</div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {[...projectConversations]
+                    .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+                    .map((c) => {
+                      const isOpen = c.id === activeConvId;
+                      const openChat = () => {
+                        setActiveConvId(c.id);
+                        setChatVisible(true);
+                      };
+                      return (
+                        <div
+                          key={c.id}
+                          style={{ display: 'flex', alignItems: 'center', gap: 4, borderRadius: 8, border: `1px solid ${isOpen ? C.accent : C.border}`, background: isOpen ? alpha(C.accent, 8) : C.surface, paddingRight: 6 }}
+                        >
+                        <button
+                          onClick={openChat}
+                          style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 10, textAlign: 'left', padding: '10px 12px', border: 'none', background: 'transparent', color: C.fg, cursor: 'pointer' }}
+                        >
+                          <MessageSquare size={14} style={{ flexShrink: 0, color: C.fgMuted }} />
+                          <span style={{ flex: 1, minWidth: 0 }}>
+                            <span style={{ display: 'block', fontSize: 13, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.title}</span>
+                            <span style={{ display: 'block', fontSize: 11, color: C.fgMuted, marginTop: 2 }}>
+                              {c.messages.length} message{c.messages.length === 1 ? '' : 's'} · updated {relTime(c.updatedAt)}
+                              {c.archived ? ' · archived' : ''}
+                            </span>
+                          </span>
+                          {c.pinned && <Pin size={11} color={C.warning} aria-label="Pinned" />}
+                          {c.locked && <Lock size={11} color={C.warning} aria-label="Locked" />}
+                        </button>
+                        {/* rename, pin, archive, lock, move, delete */}
+                        <ConversationMenu conversation={c} projects={allProjects} onOpen={openChat} align="right" />
+                        </div>
+                      );
+                    })}
+                </div>
+              )}
+            </div>
           ) : (
             <IDEPanel artifacts={artifacts} onUpdate={setArtifacts} readOnly={projectLocked} />
           )}

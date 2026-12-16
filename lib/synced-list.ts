@@ -18,7 +18,15 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { toast } from '@/components/shell/Toast';
 
-type Entry = { items: unknown[]; loaded: boolean; loading: Promise<void> | null; listeners: Set<() => void> };
+type Entry = {
+  items: unknown[];
+  loaded: boolean;
+  loading: Promise<void> | null;
+  listeners: Set<() => void>;
+  queue: Promise<void>; // saves run one batch at a time, in order
+  pending: number; // batches not yet finished
+  lastLoad: number; // time of the last successful load (ms)
+};
 
 const stores = new Map<string, Entry>();
 const EMPTY: unknown[] = [];
@@ -26,7 +34,7 @@ const EMPTY: unknown[] = [];
 function entry(url: string): Entry {
   let e = stores.get(url);
   if (!e) {
-    e = { items: EMPTY, loaded: false, loading: null, listeners: new Set() };
+    e = { items: EMPTY, loaded: false, loading: null, listeners: new Set(), queue: Promise.resolve(), pending: 0, lastLoad: 0 };
     stores.set(url, e);
   }
   return e;
@@ -38,6 +46,7 @@ function emit(e: Entry) {
 
 async function load(url: string, itemsKey: string) {
   const e = entry(url);
+  if (e.pending > 0) return; // unsaved changes in flight: reload after they finish
   if (e.loading) return e.loading;
   e.loading = (async () => {
     try {
@@ -47,9 +56,20 @@ async function load(url: string, itemsKey: string) {
         toast(data.error || 'Could not load data from the server.', 'error');
         return;
       }
-      e.items = Array.isArray(data[itemsKey]) ? data[itemsKey] : [];
+      const next = Array.isArray(data[itemsKey]) ? data[itemsKey] : [];
+      // A save started while this load was on its way: the server answer is
+      // already out of date, so keep the newer on-screen data. The reload
+      // after the save brings the final state.
+      if (e.pending > 0) return;
+      const wasLoaded = e.loaded;
       e.loaded = true;
-      emit(e);
+      e.lastLoad = Date.now();
+      // Only redraw the screen when something actually changed. Redrawing
+      // with identical data made some sidebar rows flicker.
+      if (!wasLoaded || JSON.stringify(next) !== JSON.stringify(e.items)) {
+        e.items = next;
+        emit(e);
+      }
     } catch {
       toast('Network error while loading data.', 'error');
     } finally {
@@ -76,7 +96,7 @@ async function send(method: string, url: string, body?: unknown): Promise<string
 
 export function useSyncedList<T extends { id: string }>(
   url: string,
-  options: { enabled?: boolean; itemsKey?: string } = {}
+  options: { enabled?: boolean; itemsKey?: string; refreshMs?: number } = {}
 ): [T[], (update: T[] | ((prev: T[]) => T[])) => void, { loaded: boolean; reload: () => void }] {
   const enabled = options.enabled !== false;
   const itemsKey = options.itemsKey || 'items';
@@ -94,9 +114,28 @@ export function useSyncedList<T extends { id: string }>(
   // Refresh from the server every time a screen using this list mounts
   // (e.g. opening the bell or returning to a library page), so new rows
   // created elsewhere (test plans, notifications) always show up.
+  // Skipped if the list was loaded in the last 3 seconds: some screens
+  // re-create their rows on every update, and without this guard each new
+  // row would reload the list again in an endless loop.
   useEffect(() => {
-    if (enabled) void load(url, itemsKey);
+    if (enabled && (!e.loaded || Date.now() - e.lastLoad > 3000)) void load(url, itemsKey);
   }, [enabled, url, itemsKey, e]);
+
+  // Optional live refresh (used by the notification bell): reload every
+  // refreshMs while the tab is visible, and whenever the tab regains focus.
+  const refreshMs = options.refreshMs;
+  useEffect(() => {
+    if (!enabled || !refreshMs) return;
+    const tick = () => {
+      if (document.visibilityState === 'visible') void load(url, itemsKey);
+    };
+    const timer = window.setInterval(tick, refreshMs);
+    window.addEventListener('focus', tick);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', tick);
+    };
+  }, [enabled, refreshMs, url, itemsKey]);
 
   const reload = useCallback(() => {
     e.loaded = false;
@@ -112,21 +151,28 @@ export function useSyncedList<T extends { id: string }>(
 
       const prevById = new Map(prev.map((i) => [i.id, i]));
       const nextById = new Map(next.map((i) => [i.id, i]));
-      const ops: Promise<string | null>[] = [];
+      const ops: (() => Promise<string | null>)[] = [];
       for (const item of next) {
         const old = prevById.get(item.id);
-        if (!old) ops.push(send('POST', url, item));
-        else if (JSON.stringify(old) !== JSON.stringify(item)) ops.push(send('PATCH', `${url}/${encodeURIComponent(item.id)}`, item));
+        if (!old) ops.push(() => send('POST', url, item));
+        else if (JSON.stringify(old) !== JSON.stringify(item)) ops.push(() => send('PATCH', `${url}/${encodeURIComponent(item.id)}`, item));
       }
       for (const item of prev) {
-        if (!nextById.has(item.id)) ops.push(send('DELETE', `${url}/${encodeURIComponent(item.id)}`));
+        if (!nextById.has(item.id)) ops.push(() => send('DELETE', `${url}/${encodeURIComponent(item.id)}`));
       }
       if (ops.length === 0) return;
-      void Promise.all(ops).then((errors) => {
+      // Run this batch after earlier ones (a POST must finish before a PATCH
+      // of the same item), then reload once everything has been saved.
+      e.pending += 1;
+      e.queue = e.queue.then(async () => {
+        const errors = await Promise.all(ops.map((op) => op()));
         const firstError = errors.find(Boolean);
         if (firstError) toast(firstError, 'error');
-        e.loaded = false;
-        void load(url, itemsKey);
+        e.pending -= 1;
+        if (e.pending === 0) {
+          e.loaded = false;
+          void load(url, itemsKey);
+        }
       });
     },
     [e, url, itemsKey]

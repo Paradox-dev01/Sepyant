@@ -9,6 +9,7 @@
 // ============================================================================
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useConversations } from '@/lib/real-data';
 import { useRouter } from 'next/navigation';
 import { ArchiveRestore, Bookmark, ChevronLeft, FileText, Link2, Lock, Pin, SendHorizontal, Sparkles, Trash2, User } from 'lucide-react';
 import { C, alpha } from '@/lib/theme';
@@ -68,7 +69,7 @@ export default function ConversationThread({
   projects: { id: string; name: string }[];
 }) {
   const router = useRouter();
-  const [conversations, setConversations] = useMockStore<Conversation[]>(CONVERSATIONS_KEY, CONVERSATIONS_SEED);
+  const [conversations, setConversations, convMeta] = useConversations();
   const [draft, setDraft] = useState('');
   const [thinking, setThinking] = useState(false);
   const [renaming, setRenaming] = useState(false);
@@ -101,6 +102,15 @@ export default function ConversationThread({
       if (timerRef.current) window.clearTimeout(timerRef.current);
     };
   }, []);
+
+  // [BACKEND] still loading saved chats: don't flash "not found"
+  if (!conversation && !convMeta.loaded) {
+    return (
+      <AppShell activeView="conversations" userEmail={userEmail} projects={projects}>
+        <div style={{ padding: 40, fontSize: 13, color: C.fgMuted }}>Loading chat…</div>
+      </AppShell>
+    );
+  }
 
   if (!conversation) {
     return (

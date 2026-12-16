@@ -14,6 +14,7 @@
 // ============================================================================
 
 import { useState } from 'react';
+import { useConversations } from '@/lib/real-data';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, Plus } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
@@ -36,7 +37,7 @@ export default function CreateProjectScreen({
   // [FRONTEND-FIRST DEV BYPASS] don't build a Supabase browser client while
   // auth is bypassed; creation goes through the dev-only API route instead.
   const supabase = DEV_BYPASS ? null : createClient();
-  const [, setConversations] = useMockStore<Conversation[]>(CONVERSATIONS_KEY, CONVERSATIONS_SEED);
+  const [, setConversations] = useConversations();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [loading, setLoading] = useState(false);

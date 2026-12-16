@@ -41,25 +41,37 @@ export type Database = {
     Tables: {
       ai_conversations: {
         Row: {
+          client_id: string
           created_at: string
+          data: NonNullable<Json>
           id: string
           messages_json: NonNullable<Json>
-          project_id: string
+          project_id: string | null
+          title: string
+          updated_at: string
           user_id: string
         }
         ComputedFields: never
         Insert: {
+          client_id: string
           created_at?: string
+          data?: NonNullable<Json>
           id?: string
           messages_json?: NonNullable<Json>
-          project_id: string
+          project_id?: string | null
+          title?: string
+          updated_at?: string
           user_id: string
         }
         Update: {
+          client_id?: string
           created_at?: string
+          data?: NonNullable<Json>
           id?: string
           messages_json?: NonNullable<Json>
-          project_id?: string
+          project_id?: string | null
+          title?: string
+          updated_at?: string
           user_id?: string
         }
         Relationships: [

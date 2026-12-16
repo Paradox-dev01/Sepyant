@@ -24,7 +24,8 @@
 // via the mock store.
 // ============================================================================
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useConversations } from '@/lib/real-data';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   Bell,
@@ -178,7 +179,7 @@ export default function AppSidebar({
   const { count: unreadCount } = useUnreadNotifications();
   const isMac = useSyncExternalStore(emptySubscribe, getIsMac, () => false);
   // [SEPYANT 2.2] conversations drive the nested tree and the Chats section.
-  const [conversations] = useMockStore<Conversation[]>(CONVERSATIONS_KEY, CONVERSATIONS_SEED);
+  const [conversations] = useConversations();
   // Collapsible nav groups — remembered per browser via the mock store.
   const [groups, setGroups] = useMockStore<Record<string, boolean>>(GROUPS_KEY, DEFAULT_GROUPS);
   // Per-project expand state for the nested conversation lists.
@@ -287,6 +288,10 @@ export default function AppSidebar({
   const groupContainsActive = (group: NavGroup): boolean => group.items.some((i) => i.key === activeView);
 
   // ------------------------------------------------------------- tree rows
+  // [UI FIX] These row helpers are called as functions ({ConversationRow({ conv })})
+  // instead of <ConversationRow />: defined inside AppSidebar, a JSX component
+  // gets a new identity on every render, so React re-mounted every row (and
+  // its menu) each time anything changed, which made the rows flicker.
   function ConversationRow({ conv }: { conv: Conversation }) {
     const childActive = pathname === `/conversations/${conv.id}`;
     return (
@@ -386,7 +391,7 @@ export default function AppSidebar({
         {expanded && (
           <div className="sb-expand" style={{ display: 'flex', flexDirection: 'column', gap: 1, paddingBottom: 2 }}>
             {children.map((c) => (
-              <ConversationRow key={c.id} conv={c} />
+              <Fragment key={c.id}>{ConversationRow({ conv: c })}</Fragment>
             ))}
             {children.length === 0 && (
               <div style={{ padding: '4px 8px 4px 24px', fontSize: 10.5, color: C.fgMuted, lineHeight: 1.5 }}>
@@ -603,7 +608,7 @@ export default function AppSidebar({
               {expanded ? (
                 <div className="sb-expand" style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
                   {activeProjects.map((p) => (
-                    <ProjectRow key={p.id} p={p} />
+                    <Fragment key={p.id}>{ProjectRow({ p })}</Fragment>
                   ))}
                   {activeProjects.length === 0 && (
                     <div style={{ padding: '6px 10px', fontSize: 11.5, color: C.fgMuted, lineHeight: 1.5 }}>No projects yet — use New project above.</div>

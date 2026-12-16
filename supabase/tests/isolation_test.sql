@@ -3,8 +3,13 @@
 --
 -- Proves that one user cannot see or change another user's data.
 -- Creates two temporary test users (Alice, Bob) and Alice's project,
--- runs ~40 checks as Bob and as a signed-out visitor, then UNDOES
+-- runs ~70 checks as Bob and as a signed-out visitor, then UNDOES
 -- EVERYTHING. Nothing is left behind in the database.
+--
+-- v2 (15 Dec 2026): also covers documents, project_links, notifications,
+-- project archive/lock and conversations.
+-- v3 (15 Dec 2026): saved chats (client_id, standalone chats without a project).
+-- Requires migration 20261215130000_conversation_history.
 --
 -- HOW TO RUN
 --   Supabase Dashboard -> SQL Editor -> New query -> paste -> Run.
@@ -34,7 +39,8 @@ declare
   read_tables text[] := array[
     'public.projects','public.requirements','public.test_plans','public.test_scenarios',
     'public.test_cases','public.ai_conversations','public.ai_usage_log','public.audit_log',
-    'public.test_plan_versions','public.test_case_versions'];
+    'public.test_plan_versions','public.test_case_versions',
+    'public.documents','public.project_links','public.notifications'];
 begin
   -- -------------------------------------------------------------- setup (as admin)
   insert into auth.users (id, email, aud, role)
@@ -48,9 +54,13 @@ begin
   insert into public.test_cases (test_scenario_id, title, expected_result) values (v_ts, 'c', 'ok') returning id into v_tc;
   update public.test_cases set title = 'c2' where id = v_tc;            -- creates a version
   update public.test_plans set content_json = '{"overview":"y"}' where id = v_tp;
-  insert into public.ai_conversations (project_id, user_id, messages_json) values (p, a, '[]');
+  insert into public.ai_conversations (project_id, user_id, client_id, messages_json) values (p, a, 'iso-chat', '[]');
+  insert into public.ai_conversations (project_id, user_id, client_id, messages_json) values (null, a, 'iso-standalone', '[]');
   insert into public.ai_usage_log (project_id, user_id, task_type) values (p, a, 'test');
   insert into storage.objects (bucket_id, name) values ('project-files', p || '/test.txt');
+  insert into public.documents (project_id, client_id, type, title, created_by) values (p, 'doc-iso', 'bug-report', 'iso doc', a);
+  insert into public.project_links (project_id, url, created_by) values (p, 'https://example.com', a);
+  -- (the test plan insert above already created a notification for Alice)
 
   -- -------------------------------------------------------------- sanity: Alice sees her data
   perform set_config('request.jwt.claims', json_build_object('sub', a, 'role', 'authenticated')::text, true);
@@ -88,6 +98,30 @@ begin
   if n = 0 then passed := passed + 1; else failed := failed + 1; report := report || E'\nFAIL  Bob can DELETE a test plan'; end if;
   delete from public.projects where id = p;                                     get diagnostics n = row_count;
   if n = 0 then passed := passed + 1; else failed := failed + 1; report := report || E'\nFAIL  Bob can DELETE the project'; end if;
+  update public.projects set archived = true, locked = true where id = p;       get diagnostics n = row_count;
+  if n = 0 then passed := passed + 1; else failed := failed + 1; report := report || E'\nFAIL  Bob can ARCHIVE/LOCK the project'; end if;
+  update public.documents set title = 'hacked' where project_id = p;            get diagnostics n = row_count;
+  if n = 0 then passed := passed + 1; else failed := failed + 1; report := report || E'\nFAIL  Bob can EDIT a document'; end if;
+  delete from public.documents where project_id = p;                            get diagnostics n = row_count;
+  if n = 0 then passed := passed + 1; else failed := failed + 1; report := report || E'\nFAIL  Bob can DELETE a document'; end if;
+  delete from public.project_links where project_id = p;                        get diagnostics n = row_count;
+  if n = 0 then passed := passed + 1; else failed := failed + 1; report := report || E'\nFAIL  Bob can DELETE a saved link'; end if;
+  update public.notifications set read = true where user_id = a;                get diagnostics n = row_count;
+  if n = 0 then passed := passed + 1; else failed := failed + 1; report := report || E'\nFAIL  Bob can MARK Alice''s notifications'; end if;
+  delete from public.notifications where user_id = a;                           get diagnostics n = row_count;
+  if n = 0 then passed := passed + 1; else failed := failed + 1; report := report || E'\nFAIL  Bob can DELETE Alice''s notifications'; end if;
+  update public.ai_conversations set messages_json = '[]' where project_id = p;  get diagnostics n = row_count;
+  if n = 0 then passed := passed + 1; else failed := failed + 1; report := report || E'\nFAIL  Bob can EDIT a conversation'; end if;
+  update public.ai_conversations set title = 'hacked' where user_id = a;         get diagnostics n = row_count;
+  if n = 0 then passed := passed + 1; else failed := failed + 1; report := report || E'\nFAIL  Bob can EDIT Alice''s standalone chat'; end if;
+  delete from public.ai_conversations where user_id = a;                         get diagnostics n = row_count;
+  if n = 0 then passed := passed + 1; else failed := failed + 1; report := report || E'\nFAIL  Bob can DELETE Alice''s chats'; end if;
+  begin
+    delete from storage.objects where name like p || '/%';                      get diagnostics n = row_count;
+    if n = 0 then passed := passed + 1; else failed := failed + 1; report := report || E'\nFAIL  Bob can DELETE Alice''s files'; end if;
+  exception when insufficient_privilege then passed := passed + 1;
+            when others then report := report || E'\nINFO  storage delete check inconclusive: ' || sqlerrm;
+  end;
 
   -- inserts into Alice's project must be refused
   begin insert into public.requirements (project_id, source_type, raw_content) values (p, 'text', 'x');
@@ -102,7 +136,7 @@ begin
   begin insert into public.test_cases (test_scenario_id, title, expected_result) values (v_ts, 'x', 'x');
         failed := failed + 1; report := report || E'\nFAIL  Bob can ADD a test case';
   exception when insufficient_privilege then passed := passed + 1; end;
-  begin insert into public.ai_conversations (project_id, user_id, messages_json) values (p, b, '[]');
+  begin insert into public.ai_conversations (project_id, user_id, client_id, messages_json) values (p, b, 'bob-chat', '[]');
         failed := failed + 1; report := report || E'\nFAIL  Bob can ADD a conversation';
   exception when insufficient_privilege then passed := passed + 1; end;
   begin insert into public.ai_usage_log (project_id, task_type) values (p, 'x');
@@ -110,6 +144,18 @@ begin
   exception when insufficient_privilege then passed := passed + 1; end;
   begin insert into public.audit_log (project_id, table_name, record_id, action) values (p, 'x', p, 'insert');
         failed := failed + 1; report := report || E'\nFAIL  Bob can WRITE the audit log';
+  exception when insufficient_privilege then passed := passed + 1; end;
+  begin insert into public.ai_conversations (project_id, user_id, client_id, messages_json) values (null, a, 'bob-fake', '[]');
+        failed := failed + 1; report := report || E'\nFAIL  Bob can CREATE a chat as Alice';
+  exception when insufficient_privilege then passed := passed + 1; end;
+  begin insert into public.documents (project_id, client_id, type, title) values (p, 'doc-bob', 'bug-report', 'x');
+        failed := failed + 1; report := report || E'\nFAIL  Bob can ADD a document';
+  exception when insufficient_privilege then passed := passed + 1; end;
+  begin insert into public.project_links (project_id, url) values (p, 'https://bob.example');
+        failed := failed + 1; report := report || E'\nFAIL  Bob can ADD a saved link';
+  exception when insufficient_privilege then passed := passed + 1; end;
+  begin insert into public.notifications (user_id, title) values (a, 'spam');
+        failed := failed + 1; report := report || E'\nFAIL  Bob can SEND Alice a notification';
   exception when insufficient_privilege then passed := passed + 1; end;
   begin perform public.save_generated_test_plan(p, 'x', '{"scenarios":[{"title":"s","test_cases":[]}]}'::jsonb);
         failed := failed + 1; report := report || E'\nFAIL  Bob can SAVE a test plan into Alice''s project';
