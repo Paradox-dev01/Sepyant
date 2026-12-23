@@ -1,128 +1,61 @@
-# Sepyant — Phase 1
+# Sepyant — AI-Powered QA IDE (Custom Sepyant QLoRA Model)
 
-AI-powered test plan / scenario / test case generation from requirements. This is Phase 1
-of the full architecture (see `ARCHITECTURE_FULL.md` in the project docs) — no browser
-execution, defects, or billing yet. Just: requirement in → AI-generated, editable, exportable
-test cases out.
+AI-powered test plan, scenario, and test case generation from requirements, integrated with **Sepyant's own custom fine-tuned QLoRA LLM** (`Qwen2.5-7B-Instruct + sepyant-sqa-lora`) — **no OpenRouter, OpenAI, Anthropic, or other paid external API keys are required.**
 
-## 1. Setup (do this first, everyone on the team)
+## 1. AI Model Setup (No External API Keys Needed)
+
+`OPENROUTER_API_KEY`, `AIRFORCE_API_KEY`, `ANTHROPIC_API_KEY`, and `OPENAI_API_KEY` are **no longer required** and are disabled in `lib/ai/orchestrator.ts`. All AI requests route through `lib/ai/providers/sepyant.ts`:
+
+- **Live Custom QLoRA GPU Model (Colab / Self-Hosted):**
+  1. Open `AI_SQA_Development.ipynb` in Google Colab (**Runtime → Change runtime type → T4 GPU**).
+  2. Run **Cells 31–35** to train/load `Qwen/Qwen2.5-7B-Instruct + sepyant-sqa-lora` and start the model server (`port 8000`).
+  3. Cell 35 automatically opens a free Cloudflare Quick Tunnel (`https://*.trycloudflare.com`).
+  4. Set `SEPYANT_MODEL_URL=https://your-tunnel-url.trycloudflare.com` in **Vercel → Project Settings → Environment Variables** (or in `.env.local` locally).
+- **Zero-Config Built-in SQA Fallback:**
+  - If `SEPYANT_MODEL_URL` is left unset (e.g., during initial Vercel testing when Colab is offline), `lib/ai/providers/sepyant.ts` automatically runs a built-in deterministic SQA generator so test plan generation, test cases, and Copilot chat still work without errors or API keys.
+
+## 2. Environment Variables (`.env.local` / Vercel)
 
 ```bash
 npm install
-cp .env.local.example .env.local
+cp .env.example .env.local
 ```
 
-Then fill in `.env.local`:
+- `SEPYANT_MODEL_URL` — Optional URL of your running Colab Cell 35 model server (`https://*.trycloudflare.com`). Leave empty to use the built-in SQA fallback.
+- `NEXT_PUBLIC_SUPABASE_URL` & `NEXT_PUBLIC_SUPABASE_ANON_KEY` — Public Supabase project keys.
+- `SUPABASE_SERVICE_ROLE_KEY` — Supabase `service_role` key (**never commit or expose client-side**).
+- `NEXT_PUBLIC_DEV_BYPASS_AUTH` — Set to `1` only for local dev without Supabase; keep `0` (or unset) in Vercel production.
 
-- `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` — already filled in from
-  the example file, these are safe to share (they're public/client-side keys).
-- `SUPABASE_SERVICE_ROLE_KEY` — get this from Supabase Dashboard → Project Settings → API →
-  `service_role` key. **NEVER commit this or paste it in chat/Slack.** It bypasses all
-  security rules.
-- `OPENROUTER_API_KEY` — **default AI provider, genuinely free, no credit card.** Get a key
-  at https://openrouter.ai (dashboard → Keys). Free models (`:free` suffix) are what
-  `lib/ai/orchestrator.ts`'s `MODEL_ROUTING` table uses right now. Free model IDs on
-  OpenRouter change over time — if generation starts failing, check
-  https://openrouter.ai/models?max_price=0 for the current list and update the model
-  strings in `MODEL_ROUTING`.
-- `AIRFORCE_API_KEY` — optional, low-cost fallback if you want it. Not required if you're
-  only running on OpenRouter's free tier.
-- `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` — **final release only.** These providers are
-  commented out in `lib/ai/orchestrator.ts` (imports + `PROVIDERS` registry) so the app
-  never accidentally calls them. When you're ready to pay for direct Claude/GPT access:
-  uncomment the two imports and their `PROVIDERS` entries, then update `MODEL_ROUTING` to
-  point tasks at `{ provider: 'anthropic', model: 'claude-sonnet-4-6' }` etc. No other code
-  changes needed — this is the whole point of the orchestrator abstraction.
+## 3. Database Migration (Supabase)
 
-## 2.5. Google Sign-In (optional but included)
+1. Open Supabase Dashboard → **SQL Editor → New query**.
+2. Paste and run `supabase/migrations/0001_init.sql`.
+3. Confirm tables exist: `projects`, `requirements`, `test_plans`, `test_scenarios`, `test_cases`, `ai_conversations`, `ai_usage_log`.
 
-1. Google Cloud Console → create OAuth Client ID (Web application)
-2. Authorized redirect URI: `https://khadrvmrtqbljuwwjkbq.supabase.co/auth/v1/callback`
-3. Supabase Dashboard → Authentication → Providers → Google → paste Client ID + Secret → Save
-4. Done — the "Continue with Google" button on `/login` and `/signup` already works, and
-   `app/auth/callback/route.ts` handles the redirect back.
-
-## 2. Run the database migration
-
-1. Go to the Supabase dashboard → SQL Editor → New query
-2. Paste the entire contents of `supabase/migrations/0001_init.sql`
-3. Run it
-4. Confirm tables appear under Table Editor: `projects`, `requirements`, `test_plans`,
-   `test_scenarios`, `test_cases`, `ai_conversations`, `ai_usage_log`
-
-Only needs to be run once against the shared Supabase project — don't run it again if
-someone else already has.
-
-## 3. Enable email auth (one-time, in Supabase dashboard)
-
-Authentication → Providers → Email should be enabled by default. For faster local testing,
-you can turn off "Confirm email" under Authentication → Settings while developing (turn it
-back on before any real users sign up).
-
-## 4. Run locally
+## 4. Run Locally & Deploy to Vercel
 
 ```bash
 npm run dev
 ```
 
-Open http://localhost:3000 — you'll be redirected to `/login`. Sign up, create a project,
-paste a requirement, hit "Generate Test Plan."
+Open `http://localhost:3000`. To deploy to **Vercel**, import `Paradox-dev01/Sepyant`, select branch **`Rifah`**, add your Supabase + optional `SEPYANT_MODEL_URL` environment variables, and click **Deploy**.
 
-## 5. Project structure
+## 5. Project Structure
 
-```
+```text
 app/
-  login/, signup/          — auth pages (email/password + Google OAuth)
-  auth/callback/            — OAuth redirect handler
-  projects/                — project list + create
-  projects/[id]/            — the workspace: 3-pane layout (sidebar, main IDE, AI copilot)
-  api/ai/generate-test-plan/   — main generation endpoint
-  api/ai/copilot-chat/          — AI copilot chat endpoint
-components/workspace/
-  Sidebar.tsx                — left pane: project switcher, quick-create, test plan history
-  CopilotPanel.tsx           — right pane: AI chat
+  login/, signup/             — auth pages (email/password + Google OAuth)
+  auth/callback/              — OAuth redirect handler
+  projects/                   — project list + create
+  projects/[id]/              — 3-pane QA IDE workspace (sidebar, IDE, AI copilot)
+  api/ai/generate-test-plan/  — structured TestPlanGenerationSchema endpoint
+  api/ai/copilot-chat/        — AI copilot chat endpoint
 lib/
-  supabase/                — client.ts (browser), server.ts (server components/routes)
+  supabase/                   — browser & server Supabase clients
   ai/
-    orchestrator.ts        — THE shared AI call function (generateStructured + generateText).
-                              Every AI feature goes through this. Don't call a provider SDK
-                              directly anywhere else.
-    providers/               — one file per AI provider (airforce, anthropic, openai), all
-                              implementing the same AIProvider interface
-    prompts.ts               — prompt templates
-    schemas.ts                — zod schemas AI output is validated against
-supabase/migrations/        — SQL migration files, run manually in Supabase dashboard
+    orchestrator.ts           — shared AI orchestrator (generateStructured + generateText)
+    model-info.ts             — active Sepyant QLoRA model metadata
+    providers/sepyant.ts      — custom Sepyant QLoRA server provider + built-in SQA fallback
+    prompts.ts                — prompt templates
+    schemas.ts                — Zod schemas for validated structured output
 ```
-
-## 6. Rules while building (from the architecture doc)
-
-1. Every AI call goes through `lib/ai/orchestrator.ts`. If you're adding a new AI feature
-   (defect drafting, copilot chat, etc.), add a new prompt builder in `prompts.ts`, a new
-   zod schema in `schemas.ts`, and call `generateStructured()`. Don't write a new
-   `anthropic.messages.create()` call somewhere else.
-2. Every new table needs RLS. Copy the pattern from `0001_init.sql` — scope to
-   `project_id in (select id from projects where owner_id = auth.uid())`.
-3. Don't add features outside the Phase 1 list in `ARCHITECTURE_FULL.md` §2 without the
-   team agreeing to move the roadmap.
-
-## 8. UI note — ported from Figma Make design
-
-The workspace UI (`app/projects/[id]/workspace.tsx` + `components/workspace/*`) is a port
-of a Figma Make design ("Sepyant") into this Next.js app, wired to the real Supabase/AI
-backend instead of the original mock data:
-
-- **Real, DB-backed:** Test Plan + Test Cases artifacts (generate, edit, approve, delete —
-  all persist to Supabase), chat history (reconstructed from real generations on page load),
-  project switcher, settings/account/logout.
-- **Not built yet (Phase 2-3 in `ARCHITECTURE_FULL.md`):** Bug Reports and Execution Runs
-  artifact types from the original design were left out — there's no `defects` or
-  `test_executions` table yet, and showing mock data for those would be exactly the kind of
-  AI hallucination the architecture doc's §19 warns against. Add them back once those tables
-  and the Playwright execution engine (Phase 2) exist.
-- **Cosmetic-only for now:** the file/screenshot attach buttons in chat are visually present
-  but disabled ("coming soon") since there's no backend handling for them yet — that's
-  Phase 1's Application Understanding Engine (URL/screenshot input), not yet built.
-
-The color system lives in `lib/theme.ts` (`C` object) — matches the Figma design's palette
-exactly. Components use inline styles (not Tailwind classes) to match the original design's
-approach, which is intentional for this IDE-precision layout.
