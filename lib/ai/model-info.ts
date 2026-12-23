@@ -1,13 +1,8 @@
-// [PHASE 1] Single source of truth for the CURRENT default AI routing. Both
-// the server orchestrator (MODEL_ROUTING) and the settings UI import this, so
-// the Settings panel can never drift from what actually runs (the old UI
-// hardcoded a fake "active provider" row that went stale).
+// Single source of truth for Sepyant's own QLoRA AI setup (no external API keys required).
 export const CURRENT_AI_SETUP = {
-  provider: 'openrouter',
-  providerLabel: 'OpenRouter (free tier models)',
-  model: 'meta-llama/llama-3.3-70b-instruct:free',
-  // Honest status: the provider is configured in code, but real generation
-  // only works when an API key is present in the server environment.
+  provider: 'sepyant',
+  providerLabel: 'Sepyant Own QLoRA LLM (No API Key)',
+  model: 'Qwen2.5-7B-Instruct + sepyant-sqa-lora',
   statusNote:
-    'Configured in lib/ai/orchestrator.ts. Real generation requires OPENROUTER_API_KEY in the server environment — without it, generation requests fail with a visible error.',
+    'Configured in lib/ai/orchestrator.ts. Set SEPYANT_MODEL_URL in .env.local or Vercel Environment Variables to your Colab T4 server URL (https://*.trycloudflare.com). When unset, a built-in deterministic SQA fallback runs automatically.',
 } as const;

@@ -1,43 +1,25 @@
 import { z } from 'zod';
-import { openrouterProvider } from './providers/openrouter';
-import { airforceProvider } from './providers/airforce';
+import { sepyantProvider } from './providers/sepyant';
 import { CURRENT_AI_SETUP } from './model-info';
-// Commented out to avoid any accidental cost while running on the free tier.
-// Uncomment these two imports + their PROVIDERS entries below once you buy
-// direct API access at final release - no other code needs to change.
-// import { anthropicProvider } from './providers/anthropic';
-// import { openaiProvider } from './providers/openai';
 import type { AIProvider } from './providers/types';
 
 // ===== Provider registry =====
-// openrouter = default right now (genuinely free, no card, ":free" models).
-// airforce kept available as a cheap fallback if you want paid models later
-// without a full direct-provider integration.
+// Routes directly to your own QLoRA fine-tuned Sepyant model (via SEPYANT_MODEL_URL)
+// with zero external paid API keys required.
 const PROVIDERS: Record<string, AIProvider> = {
-  openrouter: openrouterProvider,
-  airforce: airforceProvider,
-  // anthropic: anthropicProvider, // uncomment at final release (paid)
-  // openai: openaiProvider,       // uncomment at final release (paid)
+  sepyant: sepyantProvider,
 };
 
-// ===== Task -> provider/model routing table (doc section 10) =====
-// FREE TIER (current): all tasks route through OpenRouter's free models.
-// Free model IDs change over time - verify at https://openrouter.ai/models?max_price=0
-// and update the model strings below if one stops responding.
-//
-// FINAL RELEASE (later): once anthropic/openai are uncommented above, just
-// change the `provider`/`model` values here to point specific tasks at
-// Claude/GPT - e.g. { provider: 'anthropic', model: 'claude-sonnet-4-6' }.
-// Nothing else in the app needs to change.
+// ===== Task -> provider/model routing table =====
 const MODEL_ROUTING = {
-  test_plan_generation: { provider: 'openrouter', model: CURRENT_AI_SETUP.model },
-  test_case_generation: { provider: 'openrouter', model: CURRENT_AI_SETUP.model },
-  screenshot_analysis: { provider: 'openrouter', model: 'google/gemini-2.0-flash-exp:free' }, // vision-capable free model
-  application_understanding: { provider: 'openrouter', model: 'google/gemini-2.0-flash-exp:free' },
-  copilot_chat: { provider: 'openrouter', model: CURRENT_AI_SETUP.model },
-  defect_analysis: { provider: 'openrouter', model: CURRENT_AI_SETUP.model },
-  quick_edit: { provider: 'openrouter', model: 'qwen/qwen-2.5-72b-instruct:free' },
-  summarization: { provider: 'openrouter', model: 'qwen/qwen-2.5-72b-instruct:free' },
+  test_plan_generation: { provider: 'sepyant', model: CURRENT_AI_SETUP.model },
+  test_case_generation: { provider: 'sepyant', model: CURRENT_AI_SETUP.model },
+  screenshot_analysis: { provider: 'sepyant', model: CURRENT_AI_SETUP.model },
+  application_understanding: { provider: 'sepyant', model: CURRENT_AI_SETUP.model },
+  copilot_chat: { provider: 'sepyant', model: CURRENT_AI_SETUP.model },
+  defect_analysis: { provider: 'sepyant', model: CURRENT_AI_SETUP.model },
+  quick_edit: { provider: 'sepyant', model: CURRENT_AI_SETUP.model },
+  summarization: { provider: 'sepyant', model: CURRENT_AI_SETUP.model },
 } as const;
 
 type TaskType = keyof typeof MODEL_ROUTING;
@@ -73,10 +55,7 @@ function resolveRouting(taskType: TaskType, overrideProvider?: BaseParams['overr
   const routing = overrideProvider || MODEL_ROUTING[taskType];
   const provider = PROVIDERS[routing.provider];
   if (!provider) {
-    throw new Error(
-      `Unknown or disabled AI provider: "${routing.provider}". If this is anthropic/openai, ` +
-        `uncomment it in lib/ai/orchestrator.ts (PROVIDERS registry + imports) first.`
-    );
+    throw new Error(`Unknown or disabled AI provider: "${routing.provider}".`);
   }
   return { provider, providerName: routing.provider, model: routing.model };
 }
@@ -145,7 +124,7 @@ async function callWithValidation<T>(
   let parsed: unknown;
   try {
     parsed = JSON.parse(cleaned);
-  } catch (err) {
+  } catch {
     if (attempt < 2) {
       const retryPrompt = `${prompt}\n\nYour previous response was not valid JSON. Output ONLY valid JSON, no markdown fences, no extra text.`;
       return callWithValidation(provider, providerName, model, retryPrompt, schema, maxTokens, imageParams, attempt + 1);
