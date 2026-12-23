@@ -9,7 +9,9 @@ export default function SignupPage() {
   // [FRONTEND-FIRST DEV BYPASS] don't build a Supabase browser client while
   // auth is bypassed (it would throw without real env vars, including during
   // SSR). Every use below is guarded; the original flow is untouched.
-  const supabase = DEV_BYPASS ? null : createClient();
+  function getSupabase() {
+    return DEV_BYPASS ? null : createClient();
+  }
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -22,6 +24,7 @@ export default function SignupPage() {
     setError('');
 
     // [FRONTEND-FIRST DEV BYPASS] auth is disabled — explain instead of calling Supabase.
+    const supabase = getSupabase();
     if (!supabase) {
       setError('Dev mode: authentication is bypassed. Use “Enter the app (dev)” above.');
       setLoading(false);
@@ -41,6 +44,7 @@ export default function SignupPage() {
   }
 
   async function handleGoogleSignup() {
+    const supabase = getSupabase();
     if (!supabase) return; // [FRONTEND-FIRST DEV BYPASS] no Supabase client in dev mode
     await supabase.auth.signInWithOAuth({
       provider: 'google',
