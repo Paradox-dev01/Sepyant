@@ -9,10 +9,9 @@ function buildFallbackJson(prompt: string): string {
   const lower = prompt.toLowerCase();
   const snippet = extractRequirementSnippet(prompt);
 
-  // Copilot chat fallback (non-JSON prompt)
   if (lower.includes('ai qa copilot') || !lower.includes('json')) {
     return (
-      'Sepyant Custom AI (built-in SQA engine — set SEPYANT_MODEL_URL in Vercel or .env.local to connect your live Colab QLoRA GPU server).\n\n' +
+      'Sepyant Custom AI (built-in SQA engine — set SEPYANT_MODEL_URL in Vercel or .env.local to connect your live QLoRA GPU server).\n\n' +
       'Recommended QA priorities:\n' +
       '1. Happy-path functional verification with valid inputs.\n' +
       '2. Boundary Value Analysis (min-1, min, max, max+1) and empty/malformed format checks.\n' +
@@ -105,6 +104,7 @@ function buildFallbackJson(prompt: string): string {
 export const sepyantProvider: AIProvider = {
   async call({ model, prompt, maxTokens }) {
     const baseUrl = (process.env.SEPYANT_MODEL_URL || '').trim().replace(/\/+$/, '');
+    const strict = process.env.SEPYANT_STRICT_MODEL === '1';
 
     if (!baseUrl) {
       const text = buildFallbackJson(prompt);
@@ -114,32 +114,47 @@ export const sepyantProvider: AIProvider = {
       };
     }
 
-    const res = await fetch(`${baseUrl}/v1/chat/completions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model,
-        messages: [
-          {
-            role: 'system',
-            content: 'You are Sepyant AI, a senior Software Quality Assurance engineer. Follow JSON schema rules strictly when requested.',
-          },
-          { role: 'user', content: prompt },
-        ],
-        max_tokens: maxTokens,
-        temperature: 0.2,
-      }),
-    });
+    try {
+      const res = await fetch(`${baseUrl}/v1/chat/completions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(25000),
+        body: JSON.stringify({
+          model,
+          messages: [
+            {
+              role: 'system',
+              content: 'You are Sepyant AI, a senior Software Quality Assurance engineer. Follow JSON schema rules strictly when requested.',
+            },
+            { role: 'user', content: prompt },
+          ],
+          max_tokens: maxTokens,
+          temperature: 0.2,
+        }),
+      });
 
-    if (!res.ok) {
-      const errBody = await res.text().catch(() => '');
-      throw new Error(`Sepyant Model Server error (${res.status}): ${errBody.slice(0, 300)}`);
+      if (!res.ok) {
+        const errBody = await res.text().catch(() => '');
+        throw new Error(`Sepyant Model Server error (${res.status}): ${errBody.slice(0, 300)}`);
+      }
+
+      const data = await res.json();
+      const text = data?.choices?.[0]?.message?.content?.trim() || '';
+      if (!text) {
+        throw new Error('Sepyant Model Server returned an empty response');
+      }
+      const tokensUsed = Number(data?.usage?.total_tokens || Math.round((prompt.length + text.length) / 4));
+      return { text, tokensUsed };
+    } catch (err) {
+      if (strict) {
+        throw err;
+      }
+      // Graceful production fallback if ephemeral Colab tunnel is sleeping/expired
+      const text = buildFallbackJson(prompt);
+      return {
+        text,
+        tokensUsed: Math.max(1, Math.round((prompt.length + text.length) / 4)),
+      };
     }
-
-    const data = await res.json();
-    const text = data?.choices?.[0]?.message?.content?.trim() || '';
-    const tokensUsed = Number(data?.usage?.total_tokens || Math.round((prompt.length + text.length) / 4));
-
-    return { text, tokensUsed };
   },
 };

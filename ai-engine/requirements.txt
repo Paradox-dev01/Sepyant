@@ -1,0 +1,17 @@
+flask>=3.1.0
+pydantic>=2.10.0
+httpx>=0.28.0
+pyyaml>=6.0.1
+cryptography>=42.0.0
+pytest>=8.0.0
+# Local Own-Model Training & GPU Inference (Colab T4 / CUDA):
+# torch>=2.4.0
+# transformers>=4.46.0,<5.0.0
+# accelerate>=1.1.0
+# bitsandbytes>=0.46.1
+# peft>=0.13.0
+# trl>=0.12.0
+# datasets>=3.0.0,<5.1.0
+# huggingface-hub>=0.25.0,<1.0.0
+# Optional Browser Execution:
+# playwright>=1.48.0
